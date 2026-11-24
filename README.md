@@ -39,7 +39,7 @@ cd upshift-vr-edition
 Готовые JAR появляются в `build/libs/`. Для отладки:
 
 ```powershell
-.\gradlew.bat runClient   # работает внутри нужной папки
+.\gradlew.bat runClient   # работает внутри папки
 ```
 
 ## Требования
