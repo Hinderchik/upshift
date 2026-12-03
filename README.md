@@ -105,4 +105,4 @@ cd neoforge\upshift-vr-edition ; .\scripts\publish.ps1
 
 ## Лицензия
 
-MIT — см. [LICENSE](LICENSE).
+All Rights Reserved — см. [LICENSE](LICENSE).
