@@ -1,21 +1,23 @@
-MIT License
+Copyright (c) 2026 XunKal1. All Rights Reserved.
 
-Copyright (c) 2026 XunKal1
+1. DEFINITIONS
+"The Mod" refers to the software, source code, assets, textures, and compiled files (.jar) provided by the Copyright Holder (XunKal1).
+"Official Sources" refers strictly to the official pages of The Mod on CurseForge and Modrinth managed by XunKal1.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+2. PERMISSIONS FOR INDIVIDUALS AND PLAYERS
+Individuals are granted a free, non-exclusive license to:
+- Download The Mod from Official Sources for personal, non-commercial use.
+- Use The Mod in single-player worlds and on multiplayer servers.
+- Record, stream, and monetize gameplay videos featuring The Mod.
+- Include The Mod in modpacks hosted on CurseForge or Modrinth, provided that The Mod is downloaded directly from Official Sources via their official APIs and is not redistributed as a standalone file.
+- View, modify, or fork the source code for personal use or educational purposes, provided that any modified versions are not distributed publicly without explicit permission from XunKal1.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+3. STRICT PROHIBITIONS
+You are strictly prohibited from:
+- Re-uploading, mirroring, hosting, or redistributing The Mod's files (.jar) on any third-party websites, servers, file-sharing platforms, or private repositories.
+- Integrating, indexing, caching, or distributing The Mod through third-party Minecraft launchers, custom clients, or automated downloaders (explicitly including, but not limited to, Millida Launcher) without prior written consent from XunKal1.
+- Selling, sublicensing, or using The Mod for commercial purposes (except for gameplay videos/streams as permitted in Section 2).
+- Removing or altering this license notice or any copyright attributions.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+4. DISCLAIMER
+THE MOD IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. IN NO EVENT SHALL XUNKAL1 BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF THE MOD.
