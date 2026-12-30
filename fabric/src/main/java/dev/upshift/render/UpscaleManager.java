@@ -1,14 +1,14 @@
 package dev.upshift.render;
 
-import com.mojang.blaze3d.GpuFormat;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.Window;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.GpuDevice;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.upshift.Upshift;
 import dev.upshift.config.FsrConfig;
 import dev.upshift.config.Upscaler;
@@ -24,18 +24,13 @@ import dev.upshift.render.TaauPass;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.joml.Matrix4f;
-import org.joml.Matrix4fc;
-import org.joml.Quaternionf;
-import org.joml.Quaternionfc;
 import org.joml.Vector3f;
 
 public final class UpscaleManager {
@@ -45,16 +40,7 @@ public final class UpscaleManager {
     public final NisPass nis = new NisPass();
     public final TaauPass taau = new TaauPass();
     public static final float[][] JITTER = new float[][]{{0.5f, 0.333f}, {0.25f, 0.667f}, {0.75f, 0.111f}, {0.125f, 0.444f}, {0.625f, 0.778f}, {0.375f, 0.222f}, {0.875f, 0.556f}, {0.062f, 0.889f}};
-    public final Matrix4f pristineProjection = new Matrix4f();
-    public final Matrix4f previousRotation = new Matrix4f();
-    public final Matrix4f previousProjection = new Matrix4f(); // previous frame projection for motion vectors
-    public final Matrix4f rotationScratch = new Matrix4f();
-    public final Quaternionf rotationQuat = new Quaternionf();
-    public final Vector3f previousCameraPos = new Vector3f();
-    public final Vector3f currentCameraPos = new Vector3f();
     public final int[] sizeScratch = new int[2];
-    public boolean hasPreviousRotation;
-    public boolean jitterValid;
     public boolean loggedTemporal;
     public int jitterIndex;
     public boolean hasPresented;
@@ -69,16 +55,12 @@ public final class UpscaleManager {
     public int worldW = -1;
     public int worldH = -1;
     public final Map<Long, CachedTarget> targetCache = new LinkedHashMap<Long, CachedTarget>(8, 0.75f, true);
-    public final List<RenderTarget> retired = new ArrayList<RenderTarget>();
-    public long frame;
     public long frameStartNs;
-    public static final int CACHE_LIMIT = 10;
-    public static final long RETIRE_FRAMES = 180L;
+    public static final int CACHE_LIMIT = 3;
     public Upscaler active = Upscaler.OFF;
     public long lastProbeNs = System.nanoTime();
     public int measurePhase;
-    public boolean warnedNotWired;
-    public boolean loggedActive;
+    private Upscaler loggedActive = Upscaler.OFF;
 
     // Motion vectors
     private GpuTexture velocityTexture;
@@ -121,44 +103,131 @@ public final class UpscaleManager {
         Upshift.LOG.info("fps={} frame={}ms work={}ms profile={} upscaler={} scale={}x{}", new Object[]{minecraft.getFps(), String.format(Locale.ROOT, "%.1f", CpuTuner.get().averageFrameMs()), String.format(Locale.ROOT, "%.1f", CpuTuner.get().workMs()), FsrConfig.get().profile, FsrConfig.get().upscaler, internal[0], internal[1]});
     }
 
+    public float activeScale() {
+        return active == Upscaler.OFF || active == Upscaler.SHARPENING ? 1f : FsrConfig.get().renderScale();
+    }
+
     public int[] internalSize(int windowWidth, int windowHeight) {
-        float scale = FsrConfig.get().renderScale();
+        float scale = activeScale();
         this.sizeScratch[0] = Math.max(1, Math.round((float)windowWidth * scale));
         this.sizeScratch[1] = Math.max(1, Math.round((float)windowHeight * scale));
         return this.sizeScratch;
     }
 
-    private void applyJitter(int width, int height) {
-        this.jitterValid = false;
-        CameraRenderState camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
-        if (camera == null || !camera.initialized) {
+    private final Matrix4f currentProjection = new Matrix4f();
+    private final Matrix4f previousViewProjection = new Matrix4f();
+    private final Matrix4f jittered = new Matrix4f();
+    private net.minecraft.world.phys.Vec3 previousPosition;
+    private java.lang.ref.WeakReference<Object> lastLevel = new java.lang.ref.WeakReference<>(null);
+    private float jitterX, jitterY;
+
+    private final VulkanFilters filters = new VulkanFilters();
+    private int antiAliasing;
+    private int cas;
+    private int phase;
+    private boolean hasEffects;
+
+    public Matrix4f projectWorld(Matrix4f projection, boolean scaled) {
+        currentProjection.set(projection);
+        jitterX = jitterY = 0;
+        if (!scaled || (!active.temporal() && antiAliasing != 2)) return projection;
+        if (antiAliasing == 2) {
+            float quarter = (phase & 1) == 0 ? 0.25f : -0.25f;
+            jitterX = quarter / worldW;
+            jitterY = -quarter / worldH;
+        } else {
+            float[] sample = JITTER[jitterIndex++ & 7];
+            jitterX = (sample[0] - 0.5f) / worldW;
+            jitterY = (sample[1] - 0.5f) / worldH;
+        }
+        return FrameGenMath.jitter(projection, jitterX, jitterY, jittered);
+    }
+
+    public void finishScene(RenderTarget scene, RenderTarget window) {
+        velocityValid = false;
+        boolean temporal = window != null && active == Upscaler.TAAU;
+        if (!temporal) taau.invalidate();
+        GpuTextureView color = scene.getColorTextureView();
+        var fg = FrameGenPresenter.get();
+        boolean cut = false;
+        if ((window != null && (active.temporal() || antiAliasing == 2)) || fg.generationEnabled()) {
+            var minecraft = Minecraft.getInstance();
+            var camera = minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
+            var position = camera.pos;
+            cut = previousPosition == null || lastLevel.get() != minecraft.level
+                || position.distanceToSqr(previousPosition) > 256
+                || velocityW != scene.width || velocityH != scene.height;
+            if (cut) {
+                taau.invalidate();
+                fg.discardHistory();
+            }
+            var viewProjection = new Matrix4f(currentProjection).mul(camera.viewRotationMatrix);
+            try {
+                ensureVelocity(scene.width, scene.height);
+                if (velocityView != null) {
+                    var delta = position.subtract(cut ? position : previousPosition);
+                    // Subtract in double precision before converting to camera-relative floats.
+                    Matrix4f warp = FrameGenMath.reproject(viewProjection, cut ? viewProjection : previousViewProjection,
+                        delta.x, delta.y, delta.z);
+                    CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+                    taau.velocity(encoder, velocityView, scene.getDepthTextureView(), color,
+                        fg.generationEnabled() ? fg.previousWorld() : taau.lastOutput(), warp, jitterX, jitterY);
+                    velocityValid = true;
+                    if (temporal) color = taau.resolve(encoder, color, velocityView,
+                        scene.width, scene.height, jitterX, jitterY);
+                }
+            } catch (RuntimeException failure) {
+                taau.invalidate();
+                fg.discardHistory();
+                Upshift.LOG.error("Temporal pass failed", failure);
+            }
+            previousPosition = position;
+            previousViewProjection.set(viewProjection);
+            if (cut) lastLevel = new java.lang.ref.WeakReference<>(minecraft.level);
+        } else {
+            previousPosition = null;
+            lastLevel.clear();
+        }
+        if (window == null) {
+            if (hasEffects) filters.close();
+            hasEffects = false;
             return;
         }
-        // Restore the clean projection from the previous frame before applying new jitter.
-        // This prevents jitter accumulation across frames which would break the projection.
-        if (this.hasPreviousRotation) {
-            camera.projectionMatrix.set((Matrix4fc)this.pristineProjection);
+        var encoder = RenderSystem.getDevice().createCommandEncoder();
+        boolean compute = active.compute() || antiAliasing != 0;
+        if (compute || cas > 0) {
+            filters.configure(active, antiAliasing, cas > 0, scene.width, scene.height,
+                window.width, window.height, cut, currentProjection, jitterX, jitterY);
+            hasEffects = true;
+        } else if (hasEffects) {
+            filters.close();
+            hasEffects = false;
         }
-        // Save the clean matrix for TAAU resolve and for next frame's restore.
-        this.pristineProjection.set((Matrix4fc)camera.projectionMatrix);
-        float[] offset = JITTER[this.jitterIndex++ & 7];
-        float x = (offset[0] - 0.5f) * 2.0f / (float)width;
-        float y = (offset[1] - 0.5f) * 2.0f / (float)height;
-        float w = camera.projectionMatrix.m32();
-        camera.projectionMatrix.m20(camera.projectionMatrix.m20() + x * w);
-        camera.projectionMatrix.m21(camera.projectionMatrix.m21() + y * w);
-        this.jitterValid = true;
+        if (compute) {
+            if ((active.temporal() || antiAliasing == 2) && !velocityValid) {
+                throw new IllegalStateException("Missing motion input for " + active);
+            }
+            color = filters.process(color, scene.getDepthTextureView(), getVelocityView(), FsrConfig.get().sharpness);
+            phase++;
+        }
+        if (active.compute() || active == Upscaler.OFF) {
+            if (cas > 0) color = filters.sharpen(color, cas / 100f);
+            fast.copy(encoder, color, window.getColorTextureView());
+            hasPresented = !fast.isBroken();
+        } else {
+            hasPresented = present(window, color);
+            if (hasPresented && cas > 0) {
+                var sharpened = filters.sharpen(window.getColorTextureView(), cas / 100f);
+                fast.copy(encoder, sharpened, window.getColorTextureView());
+            }
+        }
     }
 
     public boolean scalingActive() {
-        FsrConfig config = FsrConfig.get();
-        if (config.upscalingPaused) {
-            return false;
-        }
-        if (config.sharpeningOnly && config.customScale >= 1.0f && config.upscaler == Upscaler.SHARPENING) {
-            return true;
-        }
-        return config.upscaler != Upscaler.OFF && config.renderScale() < 1.0f;
+        var config = FsrConfig.get();
+        if (config.upscalingPaused) return false;
+        return cas > 0 || antiAliasing != 0 || active == Upscaler.SHARPENING
+            || active.compute() || (active.isImplementedHere() && config.renderScale() < 1f);
     }
 
     public RenderTarget beginWorld() {
@@ -177,13 +246,24 @@ public final class UpscaleManager {
         if (config.upscalingPaused) {
             this.active = Upscaler.OFF;
             this.hasPresented = false;
-            this.hasPreviousRotation = false;
-            this.restoreCameraProjection(); // restore clean projection
             return null;
         }
-        this.active = this.resolve(config);
-        if (!this.active.isSpatial() || !this.scalingActive()) {
-            this.restoreCameraProjection(); // restore clean projection
+        var next = this.resolve(config);
+        int aa = next.temporal() ? 0 : config.smaa;
+        if (active != next || aa != antiAliasing || cas != config.casStrength) {
+            phase = jitterIndex = 0;
+            previousPosition = null;
+            hasPresented = false;
+        }
+        antiAliasing = aa;
+        cas = config.casStrength;
+        active = next;
+        if ((active == Upscaler.NIS && nis.isBroken()) || (active == Upscaler.TAAU && fast.isBroken())
+                || (active == Upscaler.SHARPENING && fsr1.isBroken())
+                || (active == Upscaler.FSR1 && (config.fastUpscale ? fast.isBroken() : fsr1.isBroken()))) {
+            active = Upscaler.OFF;
+        }
+        if (!this.scalingActive()) {
             return null;
         }
         if (config.menuBoost && !this.blurHandled) {
@@ -191,38 +271,20 @@ public final class UpscaleManager {
             CpuTuner.get().dropMenuBlur();
         }
         Window window = Minecraft.getInstance().getWindow();
-        int[] internal = this.internalSize(window.getWidth(), window.getHeight());
+        int[] internal = internalSize(window.getWidth(), window.getHeight());
         try {
             this.ensureWorldTarget(internal[0], internal[1]);
-            if (this.active == Upscaler.TAAU) {
-                this.applyJitter(internal[0], internal[1]);
-            } else {
-                // Not using TAAU - ensure camera projection is clean and drop the
-                // temporal pose so re-enabling TAAU does not reproject from a stale frame.
-                this.restoreCameraProjection();
-                this.hasPreviousRotation = false;
-                this.velocityValid = false;
-            }
             return this.worldTarget;
         }
         catch (Throwable t) {
             Upshift.LOG.error("could not allocate the internal render target; staying at native resolution", t);
             this.active = Upscaler.OFF;
-            this.restoreCameraProjection();
             return null;
         }
     }
 
-    private void restoreCameraProjection() {
-        if (this.hasPreviousRotation) {
-            CameraRenderState camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
-            if (camera != null && camera.initialized) {
-                camera.projectionMatrix.set((Matrix4fc)this.pristineProjection);
-            }
-        }
-    }
-
     public boolean menuFrame(RenderTarget window) {
+        if (active.compute() || antiAliasing != 0 || cas > 0) return false;
         if (!(FsrConfig.get().menuBoost && this.hasPresented && this.worldTarget != null && this.active.isSpatial() && this.scalingActive())) {
             return false;
         }
@@ -263,70 +325,12 @@ public final class UpscaleManager {
         CpuTuner.get().recordWork(workMs);
     }
 
-    public void endWorld(RenderTarget main) {
-        if (!this.active.isSpatial() || this.worldTarget == null || main == null) {
-            return;
-        }
-        if (this.active == Upscaler.FSR1 && this.fsr1.isBroken()) {
-            this.active = Upscaler.OFF;
-            return;
-        }
-        try {
-            CameraRenderState camera;
-            GpuTextureView source = this.worldTarget.getColorTextureView();
-            this.velocityValid = false;
-            if (this.active == Upscaler.TAAU && this.jitterValid && (camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState.cameraRenderState) != null) {
-                this.rotationScratch.rotation((Quaternionfc)this.rotationQuat.setFromNormalized((Matrix4fc)camera.viewRotationMatrix));
-                this.currentCameraPos.set((float)camera.pos.x, (float)camera.pos.y, (float)camera.pos.z);
-                if (!this.hasPreviousRotation) {
-                    this.previousRotation.set((Matrix4fc)this.rotationScratch);
-                    this.previousProjection.set(this.pristineProjection);
-                    this.previousCameraPos.set(this.currentCameraPos);
-                    this.hasPreviousRotation = true;
-                }
-                // Use captured depth (saved before hands/always-on-top cleared it)
-                GpuTextureView depthTexture = this.getCapturedDepth();
-                if (depthTexture != null) {
-                    // Invert the current projection for depth reconstruction
-                    Matrix4f projInv = new Matrix4f(this.pristineProjection).invert();
-                    CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-                    source = this.taau.resolveDepthAware(encoder, source, this.worldTarget.width, this.worldTarget.height,
-                        this.pristineProjection, this.rotationScratch, this.previousRotation, 0.12f, depthTexture, projInv);
-                } else {
-                    source = this.taau.resolve(RenderSystem.getDevice().createCommandEncoder(), source, this.worldTarget.width, this.worldTarget.height, this.pristineProjection, this.rotationScratch, this.previousRotation, 0.12f);
-                }
-                if (this.taau.isBroken()) {
-                    this.active = Upscaler.OFF;
-                    this.restoreCameraProjection();
-                    return;
-                }
-                // Motion vectors need the previous pose, so build them before it is overwritten.
-                this.computeMotionVectors();
-                this.previousRotation.set((Matrix4fc)this.rotationScratch);
-                this.previousProjection.set(this.pristineProjection);
-                this.previousCameraPos.set(this.currentCameraPos);
-            }
-            this.jitterValid = false;
-            // Restore clean camera projection for the next frame
-            this.restoreCameraProjection();
-            if (this.present(main, source)) {
-                this.hasPresented = true;
-            }
-        }
-        catch (Throwable t) {
-            Upshift.LOG.error("upscale failed; the world stays at internal resolution this frame", t);
-            this.active = Upscaler.OFF;
-        }
-    }
-
     public boolean present(RenderTarget main, GpuTextureView source) {
         int inW = this.worldTarget.width;
         int inH = this.worldTarget.height;
         int outW = main.width;
         int outH = main.height;
-        if (inW == outW && inH == outH && this.active != Upscaler.SHARPENING) {
-            return false;
-        }
+
         CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
         if (this.active == Upscaler.TAAU) {
             this.fast.upscale(encoder, source, inW, inH, main.getColorTextureView(), FsrConfig.get().sharpness);
@@ -336,14 +340,15 @@ public final class UpscaleManager {
             }
             if (!this.loggedTemporal) {
                 this.loggedTemporal = true;
-                Upshift.LOG.info("temporal resolve active: {}x{} internal -> {}x{} window, history reprojected by camera rotation", new Object[]{inW, inH, outW, outH});
+                Upshift.LOG.info("temporal resolve active: {}x{} internal -> {}x{} window, depth and motion reprojection", new Object[]{inW, inH, outW, outH});
             }
         } else if (this.active == Upscaler.NIS) {
             this.nis.upscale(encoder, source, inW, inH, main.getColorTextureView(), outW, outH, FsrConfig.get().sharpness);
             if (this.nis.isBroken()) {
-                this.active = Upscaler.FSR1;
+                this.active = Upscaler.OFF;
+                return false;
             }
-        } else if (FsrConfig.get().fastUpscale) {
+        } else if (this.active == Upscaler.FSR1 && FsrConfig.get().fastUpscale) {
             this.fast.upscale(encoder, source, inW, inH, main.getColorTextureView(), FsrConfig.get().sharpness);
             if (this.fast.isBroken()) {
                 this.active = Upscaler.OFF;
@@ -355,11 +360,6 @@ public final class UpscaleManager {
                 this.active = Upscaler.OFF;
                 return false;
             }
-            if (!this.loggedActive) {
-                this.loggedActive = true;
-                Upshift.LOG.info("RCAS sharpening active at native resolution: sharpness={}", FsrConfig.get().sharpness);
-            }
-            return true;
         } else {
             this.ensureIntermediate(outW, outH);
             this.fsr1.easu(encoder, source, inW, inH, this.intermediateView, outW, outH);
@@ -373,9 +373,9 @@ public final class UpscaleManager {
                 return false;
             }
         }
-        if (!this.loggedActive && this.active != Upscaler.SHARPENING) {
-            this.loggedActive = true;
-            Upshift.LOG.info("FSR 1 active: {}x{} internal -> {}x{} window", new Object[]{inW, inH, outW, outH});
+        if (loggedActive != active) {
+            loggedActive = active;
+            Upshift.LOG.info("{} active: {}x{} internal -> {}x{} window", active.id(), inW, inH, outW, outH);
         }
         return true;
     }
@@ -395,101 +395,25 @@ public final class UpscaleManager {
         CapabilityReport report = Capabilities.report();
         List<Upscaler> runnable = report.runnableUpscalers();
         if (runnable.contains((Object)requested)) {
-            if (!requested.isImplementedHere() && !this.warnedNotWired) {
-                this.warnedNotWired = true;
-                Upshift.LOG.warn("{} is runnable on this device but its native pass is not wired yet; resolving with FSR 1 for now", (Object)requested);
-            }
-            return requested;
+            if (requested.isImplementedHere()) return requested;
         }
         if (!config.autoFallback) {
             return Upscaler.OFF;
         }
-        for (Upscaler candidate : new Upscaler[]{Upscaler.FSR31, Upscaler.FSR2, Upscaler.NIS, Upscaler.FSR1}) {
+        for (Upscaler candidate : new Upscaler[]{Upscaler.NIS, Upscaler.FSR1}) {
             if (!runnable.contains((Object)candidate)) continue;
             return candidate;
         }
         return Upscaler.OFF;
     }
 
-    /**
- * Called from LevelRendererMixin immediately after the world is rendered,
- * before hands / always-on-top clear the depth. Copies the depth buffer
- * into a persistent texture so TAAU can use it later.
- */
-public void captureDepth(RenderTarget source) {
-    if (this.worldTarget == null || this.active != Upscaler.TAAU) {
-        return;
-    }
-    GpuDevice device = RenderSystem.getDevice();
-    GpuTextureView srcDepth = source.getDepthTextureView();
-    if (srcDepth == null) {
-        return;
-    }
-    if (this.capturedDepth == null ||
-        this.capturedDepthW != this.worldTarget.width ||
-        this.capturedDepthH != this.worldTarget.height) {
-        this.closeCapturedDepth();
-        int usage = 5; // USAGE_COPY_DST | USAGE_TEXTURE_BINDING
-        this.capturedDepth = device.createTexture("upshift/captured-depth", usage, GpuFormat.D32_FLOAT, this.worldTarget.width, this.worldTarget.height, 1, 1);
-        this.capturedDepthView = device.createTextureView(this.capturedDepth);
-        this.capturedDepthW = this.worldTarget.width;
-        this.capturedDepthH = this.worldTarget.height;
-    }
-    CommandEncoder encoder = device.createCommandEncoder();
-    // Copy the depth attachment from source to our persistent texture.
-    // copyTextureToTexture signature: (src, dst, mipLevel, srcX, srcY, dstX, dstY, width, height)
-    encoder.copyTextureToTexture(
-        source.getDepthTexture(),
-        this.capturedDepth,
-        0,
-        0, 0,
-        0, 0,
-        this.capturedDepthW,
-        this.capturedDepthH
-    );
-    this.hasCapturedDepth = true;
-}
-
-/**
- * Returns the internal world render target for depth capture from LevelRendererMixin.
- */
-public RenderTarget getWorldTargetForDepthCapture() {
-    return this.worldTarget;
-}
-
-private void closeCapturedDepth() {
-    if (this.capturedDepthView != null) {
-        this.capturedDepthView.close();
-        this.capturedDepthView = null;
-    }
-    if (this.capturedDepth != null) {
-        this.capturedDepth.close();
-        this.capturedDepth = null;
-    }
-    this.capturedDepthW = -1;
-    this.capturedDepthH = -1;
-    this.hasCapturedDepth = false;
-}
-
-public GpuTextureView getCapturedDepth() {
-    return this.hasCapturedDepth ? this.capturedDepthView : null;
-}
-
-private GpuTexture capturedDepth;
-private GpuTextureView capturedDepthView;
-private int capturedDepthW = -1;
-private int capturedDepthH = -1;
-private boolean hasCapturedDepth;
-
-public void ensureWorldTarget(int width, int height) {
-        ++this.frame;
+    public void ensureWorldTarget(int width, int height) {
         long key = (long)width << 32 | (long)height & 0xFFFFFFFFL;
         CachedTarget cached = this.targetCache.get(key);
         if (cached == null) {
-            cached = new CachedTarget((RenderTarget)new TextureTarget("upshift/world", width, height, true, GpuFormat.RGBA8_UNORM));
+            cached = new CachedTarget((RenderTarget)new TextureTarget("upshift/world", width, height, GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT));
             this.targetCache.put(key, cached);
         }
-        cached.lastFrame = this.frame;
         if (this.worldTarget != cached.target) {
             this.worldTarget = cached.target;
             this.worldW = width;
@@ -499,15 +423,15 @@ public void ensureWorldTarget(int width, int height) {
     }
 
     private void retireUnused(long currentKey) {
-        if (this.targetCache.size() <= 10) {
+        if (this.targetCache.size() <= CACHE_LIMIT) {
             return;
         }
         Iterator<Map.Entry<Long, CachedTarget>> iterator = this.targetCache.entrySet().iterator();
-        while (iterator.hasNext() && this.targetCache.size() > 10) {
+        while (iterator.hasNext() && this.targetCache.size() > CACHE_LIMIT) {
             Map.Entry<Long, CachedTarget> entry = iterator.next();
             CachedTarget candidate = entry.getValue();
-            if (entry.getKey() == currentKey || this.frame - candidate.lastFrame < 180L) continue;
-            this.retired.add(candidate.target);
+            if (entry.getKey() == currentKey) continue;
+            candidate.target.destroyBuffers();
             iterator.remove();
         }
     }
@@ -540,26 +464,20 @@ public void ensureWorldTarget(int width, int height) {
 
     public void close() {
         this.closeIntermediate();
-        this.closeCapturedDepth();
         this.closeVelocity();
         this.taau.close();
-        this.hasPreviousRotation = false;
+        filters.close();
         this.hasPresented = false;
         this.menuReuseLeft = 0;
         this.fsr1.close();
         this.fast.close();
-        if (this.worldTarget != null) {
-            this.worldTarget.destroyBuffers();
-            this.worldTarget = null;
-        }
+        this.nis.close();
+        this.worldTarget = null; // Owned by targetCache.
         for (CachedTarget cached : this.targetCache.values()) {
             cached.target.destroyBuffers();
         }
         this.targetCache.clear();
-        for (RenderTarget target : this.retired) {
-            target.destroyBuffers();
-        }
-        this.retired.clear();
+
         this.worldW = -1;
         this.worldH = -1;
     }
@@ -603,40 +521,8 @@ public void ensureWorldTarget(int width, int height) {
         }
     }
 
-    /**
-     * Computes motion vectors from the captured depth buffer. Depth is reconstructed
-     * with the current projection and camera transform, then projected with the
-     * previous frame's projection and camera transform.
-     */
-    public void computeMotionVectors() {
-        this.velocityValid = false;
-        if (!this.hasPreviousRotation || this.active != Upscaler.TAAU || this.worldTarget == null) {
-            return;
-        }
-        GpuTextureView depthTexture = this.getCapturedDepth();
-        if (depthTexture == null) {
-            return;
-        }
-        try {
-            this.ensureVelocity(this.worldTarget.width, this.worldTarget.height);
-            if (this.velocityView == null) {
-                return;
-            }
-            CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-            Matrix4f projInv = new Matrix4f(this.pristineProjection).invert();
-            this.velocityValid = this.taau.computeVelocity(encoder, depthTexture, this.velocityView,
-                projInv, this.previousProjection,
-                this.rotationScratch, this.previousRotation,
-                this.currentCameraPos, this.previousCameraPos);
-        }
-        catch (Throwable t) {
-            Upshift.LOG.error("could not compute motion vectors", t);
-        }
-    }
-
     private static final class CachedTarget {
         private final RenderTarget target;
-        private long lastFrame;
 
         private CachedTarget(RenderTarget target) {
             this.target = target;

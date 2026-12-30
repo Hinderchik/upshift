@@ -6,9 +6,11 @@ import dev.upshift.render.FrameGenPresenter;
 import dev.upshift.render.Fsr1Pass;
 import dev.upshift.render.NisPass;
 import dev.upshift.render.TaauPass;
-import java.util.ArrayList;
+import com.mojang.blaze3d.pipeline.PipelineCache;
+import java.util.stream.Stream;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import java.util.List;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -16,16 +18,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value={RenderPipelines.class})
 public abstract class RenderPipelinesMixin {
-    @Inject(method={"getStaticPipelines"}, at={@At(value="RETURN")}, cancellable=true)
-    private static void upshift$appendUpscalePipelines(CallbackInfoReturnable<List<RenderPipeline>> cir) {
-        List vanilla = (List)cir.getReturnValue();
-        ArrayList<RenderPipeline> ours = new ArrayList<RenderPipeline>(vanilla.size() + 4);
-        ours.addAll(vanilla);
-        ours.addAll(Fsr1Pass.pipelines());
-        ours.addAll(FastUpscalePass.pipelines());
-        ours.addAll(NisPass.pipelines());
-        ours.addAll(FrameGenPresenter.pipelines());
-        ours.addAll(TaauPass.pipelines());
-        cir.setReturnValue(ours);
+    @Inject(method = "staticPipelinesToPrecompile", at = @At("RETURN"), cancellable = true)
+    private static void upshift$appendUpscalePipelines(CallbackInfoReturnable<Stream<PipelineCache.Key>> cir) {
+        if (dev.upshift.gpu.Backend.current() != dev.upshift.gpu.Backend.VULKAN) return;
+        List<RenderPipeline> temporal = TaauPass.pipelines();
+        Stream<PipelineCache.Key> extra = Stream.of(FastUpscalePass.pipelines(), Fsr1Pass.pipelines(),
+                NisPass.pipelines(), FrameGenPresenter.pipelines(), temporal)
+            .flatMap(List::stream)
+            .map(p -> new PipelineCache.Key(p, (temporal.contains(p)
+                ? TaauPass.FLOAT_LAYOUT : RenderPassLayouts.COLOR_ONLY).subpass(0)));
+        cir.setReturnValue(Stream.concat(cir.getReturnValue(), extra));
     }
 }

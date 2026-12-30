@@ -1,19 +1,18 @@
 package dev.upshift.render;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.pipeline.BindGroupLayout;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.shaders.UniformType;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.renderpearl.api.pipeline.UniformType;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.upshift.Upshift;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -38,9 +37,9 @@ public final class Fsr1Pass {
 
     public static synchronized List<RenderPipeline> pipelines() {
         if (easuPipeline == null) {
-            BindGroupLayout easuLayout = BindGroupLayout.builder().withSampler("InSampler").withUniform("FsrParams", UniformType.UNIFORM_BUFFER).build();
-            BindGroupLayout rcasLayout = BindGroupLayout.builder().withSampler("InSampler").withUniform("RcasParams", UniformType.UNIFORM_BUFFER).build();
-            ColorTargetState target = new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, 15);
+            BindGroupLayout easuLayout = BindGroupLayout.builder().withUniform("InSampler", UniformType.COMBINED_IMAGE_SAMPLER).withUniform("FsrParams", UniformType.UNIFORM_BUFFER).build();
+            BindGroupLayout rcasLayout = BindGroupLayout.builder().withUniform("InSampler", UniformType.COMBINED_IMAGE_SAMPLER).withUniform("RcasParams", UniformType.UNIFORM_BUFFER).build();
+            ColorTargetState target = ColorTargetState.DEFAULT;
             easuPipeline = RenderPipeline.builder((RenderPipeline.Snippet[])new RenderPipeline.Snippet[0]).withLocation(Identifier.parse((String)"upshift:pipeline/fsr_easu")).withVertexShader(Identifier.parse((String)"upshift:core/screenquad")).withFragmentShader(Identifier.parse((String)"upshift:core/fsr_easu")).withBindGroupLayout(easuLayout).withColorTargetState(target).withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false).build();
             rcasPipeline = RenderPipeline.builder((RenderPipeline.Snippet[])new RenderPipeline.Snippet[0]).withLocation(Identifier.parse((String)"upshift:pipeline/fsr_rcas")).withVertexShader(Identifier.parse((String)"upshift:core/screenquad")).withFragmentShader(Identifier.parse((String)"upshift:core/fsr_rcas")).withBindGroupLayout(rcasLayout).withColorTargetState(target).withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false).build();
         }
@@ -55,9 +54,9 @@ public final class Fsr1Pass {
             Fsr1Pass.pipelines();
             this.ensureEasuConstants(inW, inH, outW, outH);
             GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/easu", output, Optional.empty())) {
-                pass.setPipeline(easuPipeline);
-                pass.bindTexture("InSampler", input, sampler);
+            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/easu", net.minecraft.client.renderer.RenderPassLayouts.COLOR_ONLY, output, Optional.empty())) {
+                pass.setPipeline(RenderSystem.getCompiledPipeline(easuPipeline, pass.activeSubpass()));
+                pass.setUniform("InSampler", input, sampler);
                 pass.setUniform("FsrParams", this.easuConstants);
                 pass.draw(3, 1, 0, 0);
             }
@@ -76,9 +75,9 @@ public final class Fsr1Pass {
             Fsr1Pass.pipelines();
             this.ensureRcasConstants(sharpness, adaptiveStrength);
             GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
-            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/rcas", output, Optional.empty())) {
-                pass.setPipeline(rcasPipeline);
-                pass.bindTexture("InSampler", input, sampler);
+            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/rcas", net.minecraft.client.renderer.RenderPassLayouts.COLOR_ONLY, output, Optional.empty())) {
+                pass.setPipeline(RenderSystem.getCompiledPipeline(rcasPipeline, pass.activeSubpass()));
+                pass.setUniform("InSampler", input, sampler);
                 pass.setUniform("RcasParams", this.rcasConstants);
                 pass.draw(3, 1, 0, 0);
             }

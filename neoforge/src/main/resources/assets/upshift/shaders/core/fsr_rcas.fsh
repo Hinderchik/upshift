@@ -1,4 +1,4 @@
-#version 330
+#version 450
 
 // FSR 1 RCAS (Robust Contrast Adaptive Sharpening) - fragment pass.
 // Adaptive variant: sharpness is computed per-pixel from local contrast,
@@ -11,8 +11,8 @@ layout(std140) uniform RcasParams {
     vec4 con; // con.x == base strength (exp2(-sharpness)), con.y == adaptive strength multiplier
 };
 
-in vec2 texCoord;
-out vec4 fragColor;
+layout(location = 0) in vec2 texCoord;
+layout(location = 0) out vec4 fragColor;
 
 const float RCAS_LIMIT = 0.25 - (1.0 / 16.0);
 

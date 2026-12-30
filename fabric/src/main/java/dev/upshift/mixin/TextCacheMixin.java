@@ -25,7 +25,7 @@ public abstract class TextCacheMixin {
                     target="Lnet/minecraft/locale/Language;getVisualOrder(Lnet/minecraft/network/chat/FormattedText;)Lnet/minecraft/util/FormattedCharSequence;")})
     private FormattedCharSequence upshift$cachedVisualOrder(Language language, FormattedText text,
                                                             Operation<FormattedCharSequence> original) {
-        String key = text.getString();
+        String key = text.getString(Integer.MAX_VALUE);
         FormattedCharSequence cached = TextCache.lookup(language, key);
         if (cached != null) {
             return cached;

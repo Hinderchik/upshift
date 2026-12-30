@@ -2,12 +2,14 @@ package dev.upshift.config;
 
 public enum Upscaler {
     OFF("off", false, false),
-    FSR1("fsr1", false, false),
-    NIS("nis", false, false),
-    TAAU("taau", false, true),
-    SHARPENING("sharpening", false, false),
+    FSR1("fsr1", true, false),
+    NIS("nis", true, false),
+    TAAU("taau", true, true),
+    SHARPENING("sharpening", true, false),
     FSR2("fsr2", true, true),
     FSR31("fsr31", true, true),
+    SGSR1("sgsr1", true, false),
+    SGSR2("sgsr2", true, true),
     FSR4("fsr4", true, true),
     XESS("xess", true, true),
     DLSS("dlss", true, true);
@@ -34,12 +36,16 @@ public enum Upscaler {
         return this.temporal;
     }
 
+    public boolean compute() {
+        return this == FSR2 || this == FSR31 || this == SGSR1 || this == SGSR2;
+    }
+
     public boolean isSpatial() {
-        return this == FSR1 || this == NIS || this == TAAU || this == SHARPENING;
+        return isImplementedHere() && !temporal;
     }
 
     public boolean isImplementedHere() {
-        return this == FSR1 || this == NIS || this == TAAU || this == SHARPENING;
+        return compute() || this == FSR1 || this == NIS || this == TAAU || this == SHARPENING;
     }
 
     public static Upscaler byId(String id) {

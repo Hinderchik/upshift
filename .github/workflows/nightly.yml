@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   fabric:
-    name: Fabric (base + VR Edition)
+    name: Fabric
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -40,7 +40,18 @@ jobs:
         working-directory: ./fabric
         run: ./gradlew --no-daemon build
 
+      - name: Check Fabric VR target
+        id: vr
+        working-directory: ./fabric
+        run: |
+          if grep -Fqx "$(grep '^minecraft_version=' gradle.properties)" upshift-vr-edition/gradle.properties; then
+            echo 'compatible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Fabric VR Edition targets a different Minecraft release.'
+          fi
+
       - name: Build Fabric VR Edition
+        if: steps.vr.outputs.compatible == 'true'
         working-directory: ./fabric/upshift-vr-edition
         run: ./gradlew --no-daemon build
 
@@ -55,7 +66,7 @@ jobs:
           retention-days: 14
 
   neoforge:
-    name: NeoForge (base + VR Edition)
+    name: NeoForge
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -77,7 +88,18 @@ jobs:
         working-directory: ./neoforge
         run: ./gradlew --no-daemon build
 
+      - name: Check NeoForge VR target
+        id: vr
+        working-directory: ./neoforge
+        run: |
+          if grep -Fqx "$(grep '^minecraft_version=' gradle.properties)" upshift-vr-edition/gradle.properties; then
+            echo 'compatible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::NeoForge VR Edition targets a different Minecraft release.'
+          fi
+
       - name: Build NeoForge VR Edition
+        if: steps.vr.outputs.compatible == 'true'
         working-directory: ./neoforge/upshift-vr-edition
         run: ./gradlew --no-daemon build
 

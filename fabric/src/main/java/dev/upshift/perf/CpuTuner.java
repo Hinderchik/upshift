@@ -41,13 +41,13 @@ public final class CpuTuner {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.options != null) {
             minecraft.options.entityDistanceScaling().set(profile.entityDistance());
-            OptionInstance optionInstance = minecraft.options.particles();
-            optionInstance.set((Object)(switch (profile.particles()) {
+            OptionInstance<ParticleStatus> optionInstance = minecraft.options.particles();
+            optionInstance.set(switch (profile.particles()) {
                 default -> throw new AssertionError("unreachable");
                 case PerfProfile.Particles.VANILLA -> ParticleStatus.ALL;
                 case PerfProfile.Particles.DECREASED -> ParticleStatus.DECREASED;
                 case PerfProfile.Particles.MINIMAL -> ParticleStatus.MINIMAL;
-            }));
+            });
             minecraft.options.save();
         }
         if (FsrConfig.get().menuBoost) {

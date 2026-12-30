@@ -99,7 +99,7 @@ public final class PerformanceOverlay {
         int windowHeight = minecraft.getWindow().getHeight();
         int[] internal = UpscaleManager.get().internalSize(windowWidth, windowHeight);
         entries.add(new Entry("render", internal[0] + "x" + internal[1] + " -> " + windowWidth + "x" + windowHeight, -1));
-        entries.add(new Entry("upscaler", UpscaleManager.get().activeUpscaler().id() + "  " + Math.round(FsrConfig.get().renderScale() * 100.0f) + "%", -1));
+        entries.add(new Entry("upscaler", UpscaleManager.get().activeUpscaler().id() + "  " + Math.round(UpscaleManager.get().activeScale() * 100.0f) + "%", -1));
         if (mode == OverlayMode.FULL) {
             String card = PerformanceOverlay.cardLine(hardware);
             if (!card.isEmpty()) {

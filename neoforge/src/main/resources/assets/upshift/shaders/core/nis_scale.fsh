@@ -1,4 +1,4 @@
-#version 330
+#version 450
 
 // NVIDIA Image Scaling (NIS) v1.0.2 - scaler and sharpener, fragment port.
 // Algorithm and filter tables: Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES, MIT licence,
@@ -17,8 +17,8 @@ layout(std140) uniform NisParams {
     vec4 coefUsm[128];
 };
 
-in vec2 texCoord;
-out vec4 fragColor;
+layout(location = 0) in vec2 texCoord;
+layout(location = 0) out vec4 fragColor;
 
 const float kPhaseCount = 64.0;
 const float kDetectRatio = 2.0 * 1127.0 / 1024.0;

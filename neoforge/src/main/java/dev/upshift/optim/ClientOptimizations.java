@@ -81,7 +81,7 @@ public final class ClientOptimizations {
      * @param spriteName the sprite's Identifier (namespace:path)
      * @return true when the animation should NOT advance this tick (i.e. skip)
      */
-    public static boolean shouldAdvanceAnimation(Identifier spriteName) {
+    public static boolean shouldSkipAnimation(Identifier spriteName) {
         if (ModCompat.skipAnimationFreeze()) {
             return false;
         }

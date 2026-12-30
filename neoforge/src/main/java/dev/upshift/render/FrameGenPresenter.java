@@ -1,25 +1,23 @@
 package dev.upshift.render;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.pipeline.BindGroupLayout;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.CompiledRenderPipeline;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.Window;
-import com.mojang.blaze3d.shaders.ShaderType;
-import com.mojang.blaze3d.shaders.UniformType;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.systems.GpuSurface;
-import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.renderpearl.api.pipeline.UniformType;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.device.GpuSurface;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.upshift.Upshift;
 import dev.upshift.config.FrameGen;
 import dev.upshift.config.FsrConfig;
@@ -27,11 +25,8 @@ import dev.upshift.overlay.PerfStats;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ShaderManager;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -39,20 +34,7 @@ import org.joml.Quaternionf;
 import org.joml.Quaternionfc;
 import org.lwjgl.system.MemoryUtil;
 
-/**
- * Generates and presents extra frames between two rendered ones.
- *
- * <p>Every finished frame keeps a world-only copy of itself. When the next real frame is
- * about to be shown, the world copy of the previous frame is warped along the camera
- * rotation that separates the two frames and presented once for each requested step. The
- * pose is therefore interpolated between two known frames instead of extrapolated past the
- * newest one, so the generated images never overshoot the real motion.</p>
- *
- * <p>A pure camera rotation is a homography in clip space, which is why a single texture
- * read is enough and no depth buffer is needed. The HUD is copied un-warped from the real
- * frame so the crosshair, hotbar and chat stay fixed, and areas outside the warped image
- * fall back to the un-warped world instead of stretching the border.</p>
- */
+/** Presents interpolated world snapshots through the render thread’s acquired surface. */
 public final class FrameGenPresenter {
     private static final FrameGenPresenter INSTANCE = new FrameGenPresenter();
     private static final int OUTPUT_USAGE = GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT;
@@ -95,8 +77,6 @@ public final class FrameGenPresenter {
     private long lastLogNs = System.nanoTime();
     private boolean loggedStart;
     private boolean loggedStop;
-    private boolean warmedUp;
-    private int warmupTries;
 
     private FrameGenPresenter() {
     }
@@ -108,13 +88,13 @@ public final class FrameGenPresenter {
     public static synchronized List<RenderPipeline> pipelines() {
         if (pipeline == null) {
             BindGroupLayout layout = BindGroupLayout.builder()
-                .withSampler("InSampler")
-                .withSampler("GuiSampler")
-                .withSampler("WorldSampler")
-                .withSampler("MotionSampler")
+                .withUniform("InSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                .withUniform("GuiSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                .withUniform("WorldSampler", UniformType.COMBINED_IMAGE_SAMPLER)
+                .withUniform("MotionSampler", UniformType.COMBINED_IMAGE_SAMPLER)
                 .withUniform("WarpParams", UniformType.UNIFORM_BUFFER)
                 .build();
-            ColorTargetState target = new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, 15);
+            ColorTargetState target = ColorTargetState.DEFAULT;
             pipeline = RenderPipeline.builder(new RenderPipeline.Snippet[0])
                 .withLocation(Identifier.parse("upshift:pipeline/fgr_reproject"))
                 .withVertexShader(Identifier.parse("upshift:core/screenquad"))
@@ -134,23 +114,23 @@ public final class FrameGenPresenter {
      */
     public void captureWorld() {
         if (!this.generationEnabled()) {
-            this.slot = -1;
+            discardHistory();
             return;
         }
         try {
             Minecraft minecraft = Minecraft.getInstance();
             RenderTarget target = minecraft.gameRenderer.mainRenderTarget();
             if (target == null || target.width <= 0 || target.height <= 0 || target.getColorTexture() == null) {
-                this.slot = -1;
+                this.discardHistory();
                 return;
             }
             CameraRenderState camera = minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
             if (camera == null || !camera.initialized) {
-                this.slot = -1;
+                this.discardHistory();
                 return;
             }
             if (!this.ensureWorld(target.width, target.height)) {
-                this.slot = -1;
+                this.discardHistory();
                 return;
             }
             int next = this.slot < 0 ? 0 : 1 - this.slot;
@@ -162,7 +142,7 @@ public final class FrameGenPresenter {
             this.slot = next;
         }
         catch (Throwable t) {
-            this.slot = -1;
+            this.discardHistory();
             this.fail("could not snapshot the world image for frame generation", t);
         }
     }
@@ -208,7 +188,7 @@ public final class FrameGenPresenter {
                 return;
             }
             this.relative.set((Quaternionfc)this.worldRotation[previous]).conjugate().mul((Quaternionfc)this.worldRotation[this.slot]);
-            if (FrameGenMath.stepAngle(this.relative) < 0.001f) {
+            if (motionView == null && FrameGenMath.stepAngle(this.relative) < 0.001f) {
                 blit.blit(surface, encoder, realView);
                 return;
             }
@@ -217,7 +197,7 @@ public final class FrameGenPresenter {
             long period = periodNs();
             long now = System.nanoTime();
             long base = this.lastRealPresentNs;
-            if (base == 0L || now - base > 4L * (long)(extras + 1) * period) {
+            if (base == 0L || (FsrConfig.get().frameGenForce && now - base > period) || now - base > 4L * (long)(extras + 1) * period) {
                 base = now - period;
             }
             boolean paced = !blocks(surface);
@@ -242,33 +222,25 @@ public final class FrameGenPresenter {
                 if (paced) {
                     long deadline = base + (long)index * period;
                     long now2 = System.nanoTime();
-                    if (now2 > deadline + 2_000_000L) {
+                    if (!FsrConfig.get().frameGenForce && now2 > deadline + 2_000_000L) {
                         // Running late — skip this frame
                         continue;
                     }
-                    // Sleep BEFORE rendering to hit VSync
-                    long waitNs = deadline - System.nanoTime();
-                    if (waitNs > 0L) {
-                        long millis = waitNs / 1_000_000L;
-                        if (millis > 2L) millis = 2L;
-                        try {
-                            Thread.sleep(millis, (int)(waitNs % 1_000_000L));
-                        } catch (InterruptedException ignored) {}
-                    }
+                    sleepUntil(deadline);
                 }
                 CommandEncoder frameEncoder = device.createCommandEncoder();
                 frameEncoder.writeToBuffer(this.warpBuffer.slice(), this.matrixData);
-                try (RenderPass pass = frameEncoder.createRenderPass(() -> "upshift/fgr", this.outputView, Optional.empty())) {
-                    pass.setPipeline(pipeline);
-                    pass.bindTexture("InSampler", sourceView, sampler);
-                    pass.bindTexture("GuiSampler", realView, sampler);
-                    pass.bindTexture("WorldSampler", maskView, sampler);
+                try (RenderPass pass = frameEncoder.createRenderPass(() -> "upshift/fgr", net.minecraft.client.renderer.RenderPassLayouts.COLOR_ONLY, this.outputView, Optional.empty())) {
+                    pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
+                    pass.setUniform("InSampler", sourceView, sampler);
+                    pass.setUniform("GuiSampler", realView, sampler);
+                    pass.setUniform("WorldSampler", maskView, sampler);
                     if (motionView != null) {
-                        pass.bindTexture("MotionSampler", motionView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                        pass.setUniform("MotionSampler", motionView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
                     } else {
                         // The shader ignores this sampler when motion vectors are unavailable,
                         // but the bind group still requires a texture.
-                        pass.bindTexture("MotionSampler", maskView, sampler);
+                        pass.setUniform("MotionSampler", maskView, sampler);
                     }
                     pass.setUniform("WarpParams", this.warpBuffer);
                     pass.draw(3, 1, 0, 0);
@@ -317,7 +289,6 @@ public final class FrameGenPresenter {
      * the generated frames of the next frame.
      */
     public void afterFrame() {
-        this.warmUp();
         long now = System.nanoTime();
         long interval = this.lastRealPresentNs == 0L ? 0L : now - this.lastRealPresentNs;
         this.lastRealPresentNs = now;
@@ -334,7 +305,7 @@ public final class FrameGenPresenter {
     }
 
     public void reset() {
-        this.slot = -1;
+        this.discardHistory();
         this.frame = 0L;
         this.broken = false;
         this.retryAtNs = 0L;
@@ -350,7 +321,7 @@ public final class FrameGenPresenter {
             return 0;
         }
         int previous = 1 - this.slot;
-        if (this.worldView[previous] == null || this.worldFrame[previous] != this.worldFrame[this.slot] - 1L) {
+        if (this.worldFrame[this.slot] == 0 || this.worldFrame[previous] < 0 || this.worldView[previous] == null || this.worldFrame[previous] != this.worldFrame[this.slot] - 1L) {
             return 0;
         }
         if (realView.texture().getWidth(0) != this.worldW || realView.texture().getHeight(0) != this.worldH) {
@@ -369,7 +340,14 @@ public final class FrameGenPresenter {
         return count;
     }
 
-    private boolean generationEnabled() {
+    void discardHistory() {
+        slot = -1;
+        worldFrame[0] = worldFrame[1] = -1L;
+    }
+
+    GpuTextureView previousWorld() { return slot < 0 ? null : worldView[slot]; }
+
+    boolean generationEnabled() {
         FsrConfig config = FsrConfig.get();
 
         // Built-in generator
@@ -380,29 +358,19 @@ public final class FrameGenPresenter {
                 }
                 this.broken = false;
                 this.retryAtNs = 0L;
-                this.slot = -1;
+                this.discardHistory();
                 Upshift.LOG.info("retrying built-in frame generation");
             }
             if (config.frameGenMultiplier <= 1) {
                 return false;
             }
         }
-        // Other external generators (FSR_FG, DLSS_FG, XESS_FG) - handled by native runtime
-        else if (config.frameGen.needsNativeRuntime()) {
-            return false; // Handled elsewhere
-        }
-        else {
-            return false;
-        }
-
-        if (config.frameGenMultiplier <= 1) {
-            return false;
-        }
+        else return false;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || !minecraft.isGameLoadFinished() || minecraft.isPaused()) {
             return false;
         }
-        if (minecraft.getWindow().isMinimized()) {
+        if (minecraft.getWindow().isIconified()) {
             return false;
         }
         return minecraft.gui.screen() == null;
@@ -411,43 +379,10 @@ public final class FrameGenPresenter {
     private void fail(String message, Throwable t) {
         this.broken = true;
         this.retryAtNs = System.nanoTime() + RETRY_DELAY_NS;
-        this.slot = -1;
+        this.discardHistory();
         if (!this.loggedStop) {
             this.loggedStop = true;
             Upshift.LOG.warn(message, t);
-        }
-    }
-
-    private void warmUp() {
-        if (this.warmedUp) {
-            return;
-        }
-        try {
-            ShaderManager shaders = Minecraft.getInstance().getShaderManager();
-            if (shaders == null) {
-                return;
-            }
-            if (shaders.getShader(Identifier.parse("upshift:core/screenquad"), ShaderType.VERTEX) == null
-                || shaders.getShader(Identifier.parse("upshift:core/fgr_reproject"), ShaderType.FRAGMENT) == null) {
-                return;
-            }
-            FrameGenPresenter.pipelines();
-            if (pipeline == null) {
-                return;
-            }
-            CompiledRenderPipeline compiled = RenderSystem.getDevice().precompilePipeline(pipeline);
-            this.warmedUp = true;
-            if (compiled.isValid()) {
-                Upshift.LOG.info("frame generation pipeline compiled and ready");
-            } else {
-                Upshift.LOG.warn("frame generation pipeline failed to compile; the built-in generator stays off");
-            }
-        }
-        catch (Throwable t) {
-            if (++this.warmupTries >= 5) {
-                this.warmedUp = true;
-                Upshift.LOG.warn("frame generation pipeline could not be precompiled; it will be compiled on first use", t);
-            }
         }
     }
 
@@ -470,22 +405,8 @@ public final class FrameGenPresenter {
 
     private static void sleepUntil(long deadlineNs) {
         long wait;
-        while ((wait = deadlineNs - System.nanoTime()) > 0L) {
-            long millis = wait / 1_000_000L;
-            if (millis <= 0L) {
-                return;
-            }
-            // Cap sleep to 2ms to avoid missing VSync deadline on slow frames
-            if (millis > 2L) {
-                millis = 2L;
-            }
-            try {
-                Thread.sleep(millis, (int)(wait % 1_000_000L));
-            }
-            catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return;
-            }
+        while (!Thread.currentThread().isInterrupted() && (wait = deadlineNs - System.nanoTime()) > 0) {
+            java.util.concurrent.locks.LockSupport.parkNanos(wait);
         }
     }
 
@@ -558,7 +479,7 @@ public final class FrameGenPresenter {
         }
         this.worldW = -1;
         this.worldH = -1;
-        this.slot = -1;
+        this.discardHistory();
     }
 
     private void ensureBuffer() {
@@ -584,7 +505,8 @@ public final class FrameGenPresenter {
     private static int refreshRate() {
         try {
             Window window = Minecraft.getInstance().getWindow();
-            return window.getRefreshRate();
+            var monitor = window.findBestMonitor();
+            return monitor == null ? 0 : Math.round(monitor.currentMode().getRefreshRate());
         }
         catch (Throwable ignored) {
             return 0;

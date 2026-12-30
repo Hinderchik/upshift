@@ -1,72 +1,48 @@
-#version 330
-
-// Per-pixel motion vectors from the depth buffer.
-//
-// The current pixel is reconstructed into world space using the current
-// projection and camera transform, then moved into the previous view and
-// projected with the previous projection. The resulting UV offset points from
-// the current pixel to where that surface was in the previous frame.
-
+#version 450
 uniform sampler2D DepthSampler;
-
+uniform sampler2D CurrentSampler;
+uniform sampler2D PreviousSampler;
 layout(std140) uniform VelocityParams {
-    mat4 CurrentProjectionInverse;
-    mat4 PreviousProjection;
-    mat4 CurrentRotation;
-    mat4 PreviousRotation;
-    vec4 CurrentCameraPos;
-    vec4 PreviousCameraPos;
-    vec4 Params;               // x: zZeroToOne, yzw: reserved
+    mat4 ToPrevious;
+    vec4 Params; // history available, jitter UV, reserved
 };
+layout(location = 0) in vec2 texCoord;
+layout(location = 0) out vec4 fragColor;
 
-in vec2 texCoord;
-out vec4 fragColor;
-
-vec2 toUv(vec2 ndc) {
-    return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-}
-
-vec3 reconstructWorld(vec2 uv, float depth) {
-    // Vulkan uses [0,1] NDC z directly; OpenGL needs [-1,1].
-    float ndcZ = mix(depth * 2.0 - 1.0, depth, Params.x);
-    vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, ndcZ, 1.0);
-    vec4 view = CurrentProjectionInverse * clip;
-    if (abs(view.w) < 1.0e-7) {
-        return vec3(0.0);
-    }
-    vec3 viewPos = view.xyz / view.w;
-    // Rotation matrices are orthonormal, so transpose() is the inverse.
-    return transpose(mat3(CurrentRotation)) * viewPos + CurrentCameraPos.xyz;
+float errorAt(vec2 uv, vec3 reference) {
+    vec3 d = textureLod(PreviousSampler, uv, 0.0).rgb - reference;
+    return dot(d, d);
 }
 
 void main() {
     vec2 uv = texCoord;
-    float depth = texture(DepthSampler, uv).r;
-
-    // Sky / cleared depth has no reliable motion. Alpha=0 tells the frame
-    // generator to use the rotation-only fallback for this pixel.
-    if (depth <= 0.0 || depth >= 1.0) {
-        fragColor = vec4(0.0, 0.0, 0.0, 0.0);
-        return;
+    vec2 sampleUv = uv + Params.yz;
+    float depth = texture(DepthSampler, sampleUv).r;
+    vec4 clip = ToPrevious * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    // Negative alpha invalidates history, B stores the current reversed depth.
+    fragColor = vec4(0.0, 0.0, depth, -1.0);
+    if (clip.w <= 1e-6 || any(isnan(clip)) || any(isinf(clip))) return;
+    vec2 prev = clip.xy / clip.w * vec2(0.5, -0.5) + 0.5;
+    if (any(greaterThan(abs(prev - 0.5), vec2(0.5)))) return;
+    vec3 reference = texture(CurrentSampler, sampleUv).rgb;
+    // Refine camera motion with a coarse-to-fine local search on moving edges.
+    float cost = errorAt(prev, reference);
+    if (Params.x > 0.5 && cost > 0.012 && depth > 0.0) {
+        vec2 pixel = 1.0 / vec2(textureSize(CurrentSampler, 0));
+        vec2 axis = vec2(pixel.x, pixel.y);
+        vec3 a = textureLod(CurrentSampler, sampleUv - axis, 0.0).rgb;
+        vec3 b = textureLod(CurrentSampler, sampleUv + axis, 0.0).rgb;
+        cost += 0.5 * (errorAt(prev - axis, a) + errorAt(prev + axis, b));
+        for (int stepSize = 4; stepSize >= 1; stepSize /= 2) {
+            vec2 center = prev;
+            for (int i = 0; i < 4; i++) {
+                vec2 dir = i < 2 ? vec2(1,0) : vec2(0,1);
+                vec2 q = center + dir * pixel * float((i % 2 == 0 ? 1 : -1) * stepSize);
+                float e = errorAt(q, reference) + 0.5 * (errorAt(q - axis, a) + errorAt(q + axis, b));
+                if (e + 0.002 < cost) { cost = e; prev = q; }
+            }
+        }
+        if (cost > 0.12) return;
     }
-
-    vec3 world = reconstructWorld(uv, depth);
-    vec3 previousView = mat3(PreviousRotation) * (world - PreviousCameraPos.xyz);
-    vec4 previousClip = PreviousProjection * vec4(previousView, 1.0);
-
-    if (previousClip.w <= 0.0) {
-        fragColor = vec4(0.0, 0.0, 0.0, 0.0);
-        return;
-    }
-
-    vec2 previousUv = toUv(previousClip.xy / previousClip.w);
-    vec2 motion = previousUv - uv;
-
-    // Reject absurd values from depth precision noise / invalid projection.
-    if (any(isnan(motion)) || any(isinf(motion))) {
-        motion = vec2(0.0);
-    }
-    motion = clamp(motion, vec2(-1.5), vec2(1.5));
-
-    fragColor = vec4(motion, 0.0, 1.0);
+    fragColor = vec4(prev - uv, depth, clamp(clip.z / clip.w, 0.0, 1.0));
 }

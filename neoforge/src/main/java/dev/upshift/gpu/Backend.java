@@ -1,15 +1,14 @@
 package dev.upshift.gpu;
 
-import com.mojang.blaze3d.systems.DeviceInfo;
-import com.mojang.blaze3d.systems.GpuDevice;
+import com.mojang.renderpearl.api.device.DeviceInfo;
+import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
-import dev.upshift.Upshift;
+
 import java.util.Locale;
 
 public enum Backend {
-    OPENGL("OpenGL"),
     VULKAN("Vulkan"),
-    NONE("no device");
+    NONE("Vulkan inactive");
 
     private final String label;
 
@@ -39,11 +38,7 @@ public enum Backend {
             if (lower.contains("vulkan")) {
                 return VULKAN;
             }
-            if (lower.contains("opengl") || lower.contains("gl")) {
-                return OPENGL;
-            }
-            Upshift.LOG.info("unrecognised Blaze3D backend '{}', treating as OpenGL", (Object)name);
-            return OPENGL;
+            return NONE;
         }
         catch (Throwable t) {
             return NONE;

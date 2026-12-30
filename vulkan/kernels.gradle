@@ -1,0 +1,30 @@
+// All GLSL compute kernels are compiled offline. Only SPIR-V, binding maps,
+// lookup data and licenses are included in the mod.
+def shared = file("../vulkan")
+def spirv = layout.buildDirectory.dir("generated/upshiftSpirv")
+sourceSets {
+    main.java.srcDir(new File(shared, "java"))
+    main.resources.srcDir(new File(shared, "resources"))
+    test.java.srcDir(new File(shared, "test"))
+    shaderCompiler.java.srcDir(new File(shared, "compiler"))
+}
+dependencies {
+    def os = System.getProperty("os.name").toLowerCase(Locale.ROOT)
+    def platform = os.contains("win") ? "windows" : os.contains("mac") ? "macos" : "linux"
+    def arch = System.getProperty("os.arch") in ["aarch64", "arm64"] ? "-arm64" : ""
+    ["lwjgl", "lwjgl-shaderc"].each { lib ->
+        shaderCompilerImplementation "org.lwjgl:${lib}:3.4.3-mojang"
+        shaderCompilerRuntimeOnly "org.lwjgl:${lib}:3.4.3-mojang:natives-${platform}${arch}"
+    }
+}
+def compileKernels = tasks.register("compileVulkanShaders", JavaExec) {
+    classpath = sourceSets.shaderCompiler.runtimeClasspath
+    mainClass = "ShaderCompiler"
+    jvmArgs "--enable-native-access=ALL-UNNAMED", "-Dorg.lwjgl.system.stackSize=8192"
+    inputs.dir(new File(shared, "shaders"))
+    outputs.dir(spirv)
+    args new File(shared, "shaders").absolutePath, spirv.get().asFile.absolutePath
+}
+tasks.named("processResources") {
+    from(compileKernels)
+}

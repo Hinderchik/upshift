@@ -62,8 +62,8 @@ public enum QualityMode {
     public static List<QualityMode> forUpscaler(Upscaler upscaler) {
         return switch (upscaler) {
             default -> throw new AssertionError("unreachable");
-            case Upscaler.FSR1, Upscaler.NIS -> List.of(ULTRA_QUALITY, QUALITY, BALANCED, PERFORMANCE, NATIVE);
-            case Upscaler.DLSS, Upscaler.XESS, Upscaler.FSR2, Upscaler.FSR31, Upscaler.FSR4, Upscaler.TAAU -> List.of(ULTRA_PERFORMANCE, PERFORMANCE, BALANCED, QUALITY, NATIVE);
+            case Upscaler.SHARPENING, Upscaler.SGSR1, Upscaler.FSR1, Upscaler.NIS -> List.of(ULTRA_QUALITY, QUALITY, BALANCED, PERFORMANCE, NATIVE);
+            case Upscaler.SGSR2, Upscaler.DLSS, Upscaler.XESS, Upscaler.FSR2, Upscaler.FSR31, Upscaler.FSR4, Upscaler.TAAU -> List.of(ULTRA_PERFORMANCE, PERFORMANCE, BALANCED, QUALITY, NATIVE);
             case Upscaler.OFF -> List.of(QUALITY, BALANCED, PERFORMANCE, NATIVE);
         };
     }

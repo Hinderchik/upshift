@@ -29,11 +29,12 @@ public final class FsrConfig {
     public int schema = 8;
     public Upscaler upscaler = Upscaler.TAAU;
     public float customScale = 0.67f;
+    public int smaa = 0;
+    public int casStrength = 0;
     public float sharpness = 0.0f;
     public boolean sharpeningOnly = false;
     public boolean fastUpscale = true;
     public boolean autoFallback = true;
-    public boolean allowExperimentalBackends = true;
     public FrameGen frameGen = FrameGen.OFF;
     public int frameGenMultiplier = 2;
     public boolean frameGenForce = false;
@@ -212,6 +213,8 @@ public final class FsrConfig {
             this.quality = QualityMode.nearest(this.customScale);
         }
         this.targetFps = Math.clamp((long)this.targetFps, 20, 1000);
+        smaa = Math.clamp(smaa, 0, 2);
+        casStrength = Math.clamp(casStrength, 0, 100);
         this.sharpness = Math.clamp(this.sharpness, 0.0f, 3.0f);
         this.entityCullDistance = Math.clamp(this.entityCullDistance, 0, 512);
         this.particleDistance = Math.clamp(this.particleDistance, 0, 128);

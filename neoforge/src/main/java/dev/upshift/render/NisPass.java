@@ -1,19 +1,18 @@
 package dev.upshift.render;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.pipeline.BindGroupLayout;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.shaders.UniformType;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.renderpearl.api.pipeline.UniformType;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.upshift.Upshift;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -38,8 +37,8 @@ public final class NisPass {
 
     public static synchronized List<RenderPipeline> pipelines() {
         if (pipeline == null) {
-            BindGroupLayout layout = BindGroupLayout.builder().withSampler("InSampler").withUniform("NisParams", UniformType.UNIFORM_BUFFER).build();
-            ColorTargetState target = new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, 15);
+            BindGroupLayout layout = BindGroupLayout.builder().withUniform("InSampler", UniformType.COMBINED_IMAGE_SAMPLER).withUniform("NisParams", UniformType.UNIFORM_BUFFER).build();
+            ColorTargetState target = ColorTargetState.DEFAULT;
             pipeline = RenderPipeline.builder((RenderPipeline.Snippet[])new RenderPipeline.Snippet[0]).withLocation(Identifier.parse((String)"upshift:pipeline/nis_scale")).withVertexShader(Identifier.parse((String)"upshift:core/screenquad")).withFragmentShader(Identifier.parse((String)"upshift:core/nis_scale")).withBindGroupLayout(layout).withColorTargetState(target).withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false).build();
         }
         return List.of(pipeline);
@@ -61,9 +60,9 @@ public final class NisPass {
             NisPass.pipelines();
             this.ensureParams(inW, inH, outW, outH, sharpness);
             GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
-            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/nis", output, Optional.empty())) {
-                pass.setPipeline(pipeline);
-                pass.bindTexture("InSampler", input, sampler);
+            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/nis", net.minecraft.client.renderer.RenderPassLayouts.COLOR_ONLY, output, Optional.empty())) {
+                pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
+                pass.setUniform("InSampler", input, sampler);
                 pass.setUniform("NisParams", this.params);
                 pass.draw(3, 1, 0, 0);
             }

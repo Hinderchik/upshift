@@ -1,19 +1,18 @@
 package dev.upshift.render;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.pipeline.BindGroupLayout;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.shaders.UniformType;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.renderpearl.api.pipeline.UniformType;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.upshift.Upshift;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -31,8 +30,8 @@ public final class FastUpscalePass {
 
     public static synchronized List<RenderPipeline> pipelines() {
         if (pipeline == null) {
-            BindGroupLayout layout = BindGroupLayout.builder().withSampler("InSampler").withUniform("FastParams", UniformType.UNIFORM_BUFFER).build();
-            ColorTargetState target = new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, 15);
+            BindGroupLayout layout = BindGroupLayout.builder().withUniform("InSampler", UniformType.COMBINED_IMAGE_SAMPLER).withUniform("FastParams", UniformType.UNIFORM_BUFFER).build();
+            ColorTargetState target = ColorTargetState.DEFAULT;
             pipeline = RenderPipeline.builder((RenderPipeline.Snippet[])new RenderPipeline.Snippet[0]).withLocation(Identifier.parse((String)"upshift:pipeline/fsr_fast")).withVertexShader(Identifier.parse((String)"upshift:core/screenquad")).withFragmentShader(Identifier.parse((String)"upshift:core/fsr_fast")).withBindGroupLayout(layout).withColorTargetState(target).withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false).build();
         }
         return List.of(pipeline);
@@ -47,6 +46,14 @@ public final class FastUpscalePass {
     }
 
     public void upscale(CommandEncoder encoder, GpuTextureView input, int inW, int inH, GpuTextureView output, float sharpness) {
+        draw(encoder, input, inW, inH, output, (float) Math.pow(2.0, -sharpness));
+    }
+
+    public void copy(CommandEncoder encoder, GpuTextureView input, GpuTextureView output) {
+        draw(encoder, input, input.texture().getWidth(0), input.texture().getHeight(0), output, 0f);
+    }
+
+    private void draw(CommandEncoder encoder, GpuTextureView input, int inW, int inH, GpuTextureView output, float sharpness) {
         if (this.broken) {
             return;
         }
@@ -54,9 +61,9 @@ public final class FastUpscalePass {
             FastUpscalePass.pipelines();
             this.ensureParams(inW, inH, sharpness);
             GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
-            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/fast", output, Optional.empty())) {
-                pass.setPipeline(pipeline);
-                pass.bindTexture("InSampler", input, sampler);
+            try (RenderPass pass = encoder.createRenderPass(() -> "upshift/fast", net.minecraft.client.renderer.RenderPassLayouts.COLOR_ONLY, output, Optional.empty())) {
+                pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
+                pass.setUniform("InSampler", input, sampler);
                 pass.setUniform("FastParams", this.params);
                 pass.draw(3, 1, 0, 0);
             }
@@ -71,7 +78,7 @@ public final class FastUpscalePass {
         if (this.params != null && this.lastW == inW && this.lastH == inH && this.lastSharpness == sharpness) {
             return;
         }
-        float strength = (float)Math.pow(2.0, -sharpness);
+        float strength = sharpness;
         ByteBuffer data = MemoryUtil.memAlloc((int)16);
         data.putFloat(strength).putFloat(1.0f / (float)inW).putFloat(1.0f / (float)inH).putFloat(0.0f);
         data.flip();

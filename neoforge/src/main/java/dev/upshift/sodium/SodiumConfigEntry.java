@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 import net.caffeinemc.mods.sodium.api.config.ConfigEntryPoint;
+import net.caffeinemc.mods.sodium.api.config.ConfigEntryPointForge;
 import net.caffeinemc.mods.sodium.api.config.option.ControlValueFormatter;
 import net.caffeinemc.mods.sodium.api.config.option.OptionImpact;
 import net.caffeinemc.mods.sodium.api.config.structure.ConfigBuilder;
@@ -30,6 +31,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
 
+@ConfigEntryPointForge(Upshift.MOD_ID)
 public final class SodiumConfigEntry
 implements ConfigEntryPoint {
     private static final Identifier UPSCALER_ID = Identifier.parse((String)"upshift:upscaler");
@@ -38,7 +40,6 @@ implements ConfigEntryPoint {
     private static final Identifier SHARPNESS_ID = Identifier.parse((String)"upshift:sharpness");
     private static final Identifier FULL_EASU_ID = Identifier.parse((String)"upshift:full_easu");
     private static final Identifier AUTOFALLBACK_ID = Identifier.parse((String)"upshift:auto_fallback");
-    private static final Identifier EXPERIMENTAL_ID = Identifier.parse((String)"upshift:experimental_backends");
     private static final Identifier FRAMEGEN_ID = Identifier.parse((String)"upshift:frame_gen");
     private static final Identifier FG_MULTIPLIER_ID = Identifier.parse((String)"upshift:fg_multiplier");
     private static final Identifier OVERLAY_ID = Identifier.parse((String)"upshift:debug_overlay");
@@ -142,6 +143,28 @@ implements ConfigEntryPoint {
                                 }, () -> !config.fastUpscale)
                                 .setStorageHandler(config::save)
                                 .setImpact(OptionImpact.MEDIUM))
+                        .addOption(builder.createIntegerOption(Identifier.parse("upshift:smaa"))
+                                .setName(Component.translatable("upshift.option.smaa"))
+                                .setTooltip(Component.translatable("upshift.tooltip.smaa"))
+                                .setDefaultValue(0)
+                                .setRange(0, 2, 1)
+                                .setValueFormatter(i -> Component.literal(switch (i) {
+                                    case 1 -> "SMAA 1x";
+                                    case 2 -> "SMAA T2x";
+                                    default -> "Off";
+                                }))
+                                .setBinding(value -> config.smaa = value, () -> config.smaa)
+                                .setStorageHandler(config::save)
+                                .setImpact(OptionImpact.MEDIUM))
+                        .addOption(builder.createIntegerOption(Identifier.parse("upshift:cas"))
+                                .setName(Component.translatable("upshift.option.cas"))
+                                .setTooltip(Component.translatable("upshift.tooltip.cas"))
+                                .setDefaultValue(0)
+                                .setRange(0, 100, 5)
+                                .setValueFormatter(percent())
+                                .setBinding(value -> config.casStrength = value, () -> config.casStrength)
+                                .setStorageHandler(config::save)
+                                .setImpact(OptionImpact.LOW))
                         .addOption(builder.createIntegerOption(SHARPNESS_ID)
                                 .setName(Component.translatable("upshift.option.sharpness"))
                                 .setTooltip(Component.translatable("upshift.tooltip.sharpness"))
@@ -173,18 +196,6 @@ implements ConfigEntryPoint {
                                 }, () -> config.autoFallback)
                                 .setStorageHandler(config::save)
                                 .setImpact(OptionImpact.LOW))
-                        .addOption(builder.createBooleanOption(EXPERIMENTAL_ID)
-                                .setName(Component.translatable("upshift.option.experimental"))
-                                .setTooltip(Component.translatable("upshift.tooltip.experimental"))
-                                .setDefaultValue(Boolean.valueOf(true))
-                                .setBinding(value -> {
-                                    config.allowExperimentalBackends = value;
-                                }, () -> config.allowExperimentalBackends)
-                                .setStorageHandler(() -> {
-                                    config.save();
-                                    Capabilities.invalidate();
-                                })
-                                .setImpact(OptionImpact.MEDIUM))
                         .addOption(builder.createBooleanOption(MENU_BOOST_ID)
                                 .setName(Component.translatable("upshift.option.menu_boost"))
                                 .setTooltip(Component.translatable("upshift.tooltip.menu_boost"))
@@ -221,7 +232,13 @@ implements ConfigEntryPoint {
                 .setName(Component.translatable("upshift.group.frame_gen_available"))
                 .addOption(builder.createIntegerOption(FRAMEGEN_ID)
                         .setName(Component.translatable("upshift.option.frame_gen"))
-                        .setTooltip(Component.translatable("upshift.tooltip.frame_gen"))
+                        .setTooltip(index -> {
+                            var tooltip = Component.translatable("upshift.tooltip.frame_gen");
+                            for (FrameGen fg : unavailableFrameGens) {
+                                tooltip.append("\n" + frameGenLabel(fg) + " — " + report.row(fg).detail());
+                            }
+                            return tooltip;
+                        })
                         .setDefaultValue(Integer.valueOf(0))
                         .setRange(0, Math.max(0, effectiveRunnableFrameGens.size() - 1), 1)
                         .setValueFormatter(names(effectiveRunnableFrameGens, FrameGen::id))
@@ -231,32 +248,7 @@ implements ConfigEntryPoint {
                         .setStorageHandler(config::save)
                         .setImpact(OptionImpact.HIGH));
 
-        // Group 2: Unavailable frame generators (disabled, with reason)
-        OptionGroupBuilder unavailableFgGroup = builder.createOptionGroup()
-                .setName(Component.translatable("upshift.group.frame_gen_unavailable"));
-        for (FrameGen fg : unavailableFrameGens) {
-            CapabilityReport.Row<FrameGen> row = report.row(fg);
-            String reason = row.detail().isEmpty() ? row.state().name() : row.detail();
-            Component name = Component.literal(frameGenLabel(fg));
-            Component tooltip = Component.translatable("upshift.tooltip.fg_unavailable", reason);
-            String optId = "upshift:fg_unavailable_" + fg.id();
-            unavailableFgGroup.addOption(builder.createIntegerOption(Identifier.parse(optId))
-                    .setName(name)
-                    .setTooltip(tooltip)
-                    .setDefaultValue(Integer.valueOf(0))
-                    .setRange(0, 0, 1)
-                    .setEnabled(false)
-                    .setValueFormatter(idx -> name));
-        }
-        if (unavailableFrameGens.isEmpty()) {
-            unavailableFgGroup.addOption(builder.createBooleanOption(Identifier.parse("upshift:fg_none_unavailable"))
-                    .setName(Component.translatable("upshift.option.fg_none_unavailable"))
-                    .setTooltip(Component.translatable("upshift.tooltip.fg_none_unavailable"))
-                    .setDefaultValue(Boolean.valueOf(false))
-                    .setEnabled(false));
-        }
-
-        // Group 3: Frame generation settings
+        // Frame generation settings
         OptionGroupBuilder fgSettingsGroup = builder.createOptionGroup()
                 .setName(Component.translatable("upshift.group.frame_gen_settings"))
                 .addOption(builder.createIntegerOption(FG_MULTIPLIER_ID)
@@ -287,7 +279,6 @@ implements ConfigEntryPoint {
         modOptions.addPage(builder.createOptionPage()
                 .setName(Component.translatable("upshift.page.frame_gen"))
                 .addOptionGroup(availableFgGroup)
-                .addOptionGroup(unavailableFgGroup)
                 .addOptionGroup(fgSettingsGroup));
         modOptions.addPage(builder.createOptionPage()
                 .setName(Component.translatable("upshift.page.optimizations"))
@@ -387,7 +378,7 @@ implements ConfigEntryPoint {
                                         java.awt.Desktop.getDesktop().edit(FsrConfig.path().toFile());
                                     } catch (Exception e) {
                                         try {
-                                            net.minecraft.util.Util.getPlatform().openFile(FsrConfig.path().toFile());
+                                            java.awt.Desktop.getDesktop().open(FsrConfig.path().toFile());
                                         } catch (Exception ex) {
                                             Upshift.LOG.warn("could not open animation whitelist config", ex);
                                         }
@@ -465,7 +456,7 @@ implements ConfigEntryPoint {
                 Upscaler upscaler = (Upscaler)value;
                 CapabilityReport.Row<Upscaler> row = Capabilities.report().row(upscaler);
                 if (row.state() == CapabilityReport.State.BLOCKED) {
-                    return Component.literal(upscalerLabel(upscaler) + " - needs native core");
+                    return Component.literal(upscalerLabel(upscaler) + " - Vulkan required");
                 }
                 return Component.literal(upscalerLabel(upscaler));
             }
@@ -473,7 +464,7 @@ implements ConfigEntryPoint {
                 FrameGen frameGen = (FrameGen)value;
                 CapabilityReport.Row<FrameGen> row = Capabilities.report().row(frameGen);
                 if (row.state() == CapabilityReport.State.BLOCKED) {
-                    return Component.literal(frameGenLabel(frameGen) + " - needs native core");
+                    return Component.literal(frameGenLabel(frameGen) + " - Vulkan required");
                 }
                 return Component.literal(frameGenLabel(frameGen));
             }
@@ -507,7 +498,9 @@ implements ConfigEntryPoint {
             case NIS -> "NIS (NVIDIA Image Scaling)";
             case TAAU -> "Temporal (TAAU, this mod)";
             case SHARPENING -> "RCAS Sharpening (native res)";
-            case FSR2 -> "FSR 2";
+            case SGSR1 -> "SGSR 1";
+            case SGSR2 -> "SGSR 2";
+            case FSR2 -> "FSR 2.2";
             case FSR31 -> "FSR 3.1";
             case FSR4 -> "FSR 4";
             case XESS -> "XeSS";

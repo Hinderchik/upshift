@@ -1,0 +1,24 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std140) uniform Params { vec4 metrics; vec4 control; } cb;
+layout(binding=1) uniform sampler2D Color;
+layout(binding=10,rgba8) writeonly uniform image2D rw_result;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(rw_result);
+    if (any(greaterThanEqual(pixel, size))) return;
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    // FidelityFX CAS, no scaling, green-channel adaptive weights.
+    ivec2 xmax = size - 1;
+    vec3 n = texelFetch(Color, max(pixel-ivec2(0,1), ivec2(0)),0).rgb;
+    vec3 s = texelFetch(Color, min(pixel+ivec2(0,1), xmax),0).rgb;
+    vec3 w = texelFetch(Color, max(pixel-ivec2(1,0), ivec2(0)),0).rgb;
+    vec3 e = texelFetch(Color, min(pixel+ivec2(1,0), xmax),0).rgb;
+    vec3 c = texelFetch(Color, pixel, 0).rgb;
+    float low = min(c.g, min(min(n.g,s.g),min(w.g,e.g)));
+    float high = max(c.g, max(max(n.g,s.g),max(w.g,e.g)));
+    float amp = sqrt(clamp(min(low, 1.0-high) / max(high,1e-6),0.0,1.0));
+    float weight = -amp / mix(8.0,5.0,cb.control.z);
+    imageStore(rw_result,pixel,vec4(clamp((c+weight*(n+s+w+e))/(1.0+4.0*weight),0.0,1.0),1.0));
+}

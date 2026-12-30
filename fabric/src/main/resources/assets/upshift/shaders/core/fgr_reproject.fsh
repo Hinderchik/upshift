@@ -1,66 +1,48 @@
-#version 330
-
-// Interpolation pass for the built-in frame generator.
-//
-// When motion vectors are available they warp the previous frame per pixel,
-// which handles both camera and object motion. Otherwise the pass falls back to
-// the camera-rotation homography, which needs no depth buffer.
-//
-// The HUD is not part of InSampler. It is taken from the finished current frame
-// and kept un-warped; comparing that frame with the current world-only capture
-// isolates the HUD pixels.
-
-uniform sampler2D InSampler;      // previous frame, world only (warp source)
-uniform sampler2D GuiSampler;     // current frame, world + HUD
-uniform sampler2D WorldSampler;   // current frame, world only (HUD mask)
-uniform sampler2D MotionSampler;  // motion vectors in UV space (RGBA16_FLOAT, alpha = valid)
-
+#version 450
+uniform sampler2D InSampler;
+uniform sampler2D GuiSampler;
+uniform sampler2D WorldSampler;
+uniform sampler2D MotionSampler;
 layout(std140) uniform WarpParams {
-    mat4 InvWarp;   // current clip -> previous clip, rotation-only fallback
-    vec4 Params;    // x: use motion vectors, y: interpolation fraction (0..1)
+    mat4 InvWarp;
+    vec4 Params; // motion available, interpolation fraction
 };
+layout(location = 0) in vec2 texCoord;
+layout(location = 0) out vec4 fragColor;
 
-in vec2 texCoord;
-out vec4 fragColor;
+bool visible(vec2 uv) { return all(lessThanEqual(abs(uv - 0.5), vec2(0.5))); }
 
 void main() {
-    vec3 hudFrame = texture(GuiSampler, texCoord).rgb;
-    vec3 worldNow = texture(WorldSampler, texCoord).rgb;
+    vec3 real = texture(GuiSampler, texCoord).rgb;
+    vec3 world = texture(WorldSampler, texCoord).rgb;
+    // Keep pixels changed by hands, post effects or GUI in final screen coordinates.
+    vec3 delta = abs(real - world);
+    fragColor = vec4(real, 1.0);
+    if (max(delta.r, max(delta.g, delta.b)) > 0.5 / 255.0) return;
 
-    vec2 uv;
-    if (Params.x > 0.5) {
-        vec4 motionSample = texture(MotionSampler, texCoord);
-        // At fraction 0 the generated frame is the previous frame, at 1 the
-        // current frame. Sample the previous image along the path from its
-        // position to the current one.
-        vec2 motionUv = texCoord + motionSample.rg * Params.y;
-
-        vec2 ndc = vec2(texCoord.x * 2.0 - 1.0, 1.0 - texCoord.y * 2.0);
-        vec4 warped = InvWarp * vec4(ndc, 0.0, 1.0);
-        vec2 src = warped.xy / warped.w;
-        vec2 rotationUv = vec2(src.x * 0.5 + 0.5, 0.5 - src.y * 0.5);
-
-        // Alpha marks pixels with a usable depth-based vector. Sky and other
-        // depth holes keep the rotation-only motion so they still move.
-        uv = mix(rotationUv, motionUv, motionSample.a);
-    } else {
-        vec2 ndc = vec2(texCoord.x * 2.0 - 1.0, 1.0 - texCoord.y * 2.0);
-        vec4 warped = InvWarp * vec4(ndc, 0.0, 1.0);
-        vec2 src = warped.xy / warped.w;
-        uv = vec2(src.x * 0.5 + 0.5, 0.5 - src.y * 0.5);
+    float t = Params.y;
+    if (Params.x < 0.5) {
+        vec4 p = InvWarp * vec4(texCoord * vec2(2,-2) + vec2(-1,1), 0.0, 1.0);
+        if (p.w <= 1e-6) return;
+        vec2 uv = p.xy / p.w * vec2(0.5,-0.5) + 0.5;
+        if (visible(uv)) fragColor.rgb = textureLod(InSampler, uv, 0.0).rgb;
+        return;
     }
-
-    // Motion can reveal pixels the previous frame never contained. Fill those
-    // with the current world at the same screen position instead of stretching
-    // the border into long streaks.
-    vec2 outside = max(-uv, uv - vec2(1.0));
-    float uncovered = smoothstep(0.0, 0.012, max(outside.x, outside.y));
-    vec3 world = mix(texture(InSampler, clamp(uv, vec2(0.0), vec2(1.0))).rgb, worldNow, uncovered);
-
-    // Pixels that differ between the finished frame and the world-only capture are the HUD.
-    // They are copied from the finished frame so the crosshair, hotbar and chat never move.
-    float diff = max(max(abs(hudFrame.r - worldNow.r), abs(hudFrame.g - worldNow.g)), abs(hudFrame.b - worldNow.b));
-    float hud = smoothstep(8.0 / 255.0, 16.0 / 255.0, diff);
-
-    fragColor = vec4(mix(world, hudFrame, hud), 1.0);
+    // Backward field lives in current-frame coordinates. Invert once at the
+    // requested time before sampling both endpoints along the same trajectory.
+    vec4 motion = textureLod(MotionSampler, texCoord, 0.0);
+    if (motion.a < 0.0) return;
+    vec2 now = texCoord - (1.0 - t) * motion.xy;
+    if (!visible(now)) return;
+    vec4 refined = textureLod(MotionSampler, now, 0.0);
+    if (refined.a < 0.0) return;
+    now = texCoord - (1.0 - t) * refined.xy;
+    vec2 old = texCoord + t * refined.xy;
+    if (!visible(now)) return;
+    vec3 current = textureLod(WorldSampler, now, 0.0).rgb;
+    fragColor.rgb = current;
+    if (!visible(old) || abs(motion.b - refined.b) > max(1e-5, refined.b * 0.05)) return;
+    vec3 previous = textureLod(InSampler, old, 0.0).rgb;
+    float reject = smoothstep(0.06, 0.25, length(previous - current));
+    fragColor.rgb = mix(previous, current, mix(t, 1.0, reject));
 }

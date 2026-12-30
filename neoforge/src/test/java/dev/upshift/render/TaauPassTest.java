@@ -1,80 +1,48 @@
 package dev.upshift.render;
 
-import org.junit.jupiter.api.Test;
 import org.joml.Matrix4f;
-
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TaauPassTest {
-
-    @Test
-    void identityMatrix_isIdentity() {
-        Matrix4f m = new Matrix4f();
-        assertEquals(1.0f, m.m00(), 1e-6f);
-        assertEquals(1.0f, m.m11(), 1e-6f);
-        assertEquals(1.0f, m.m22(), 1e-6f);
-        assertEquals(1.0f, m.m33(), 1e-6f);
+    private static Matrix4f projection() {
+        return new Matrix4f().setPerspective((float) Math.toRadians(90), 1f, 1000f, 0.1f, true);
     }
 
     @Test
-    void invertProjection_inverseOfIdentityIsIdentity() {
-        Matrix4f proj = new Matrix4f().identity();
-        Matrix4f inv = new Matrix4f(proj).invert();
-        assertEquals(proj, inv);
+    void invertedProjectionPreservesReversedDepth() {
+        var p = projection();
+        var inverse = new Matrix4f(p).invert();
+        for (float distance : new float[]{0.1f, 2f, 1000f}) {
+            var ndc = p.transformProject(new Vector3f(0, 0, -distance));
+            if (distance == 0.1f) assertEquals(1f, ndc.z, 1e-5f);
+            if (distance == 1000f) assertEquals(0f, ndc.z, 1e-5f);
+            assertEquals(-distance, inverse.transformProject(ndc).z, distance * 1e-4f);
+        }
     }
 
     @Test
-    void perspectiveProjection_invertAndMultiply_isIdentity() {
-        Matrix4f proj = new Matrix4f().perspective(
-            (float)Math.toRadians(70.0f),
-            16.0f / 9.0f,
-            0.1f,
-            1000.0f
-        );
-        Matrix4f inv = new Matrix4f(proj).invert();
-        Matrix4f result = new Matrix4f(proj).mul(inv);
-        
-        assertEquals(1.0f, result.m00(), 1e-4f);
-        assertEquals(1.0f, result.m11(), 1e-4f);
-        assertEquals(1.0f, result.m22(), 1e-4f);
-        assertEquals(1.0f, result.m33(), 1e-4f);
+    void currentToPreviousIncludesTranslationRotationAndFov() {
+        var current = projection().rotateY(0.13f);
+        var previous = new Matrix4f().setPerspective(1.25f, 1.6f, 1000f, 0.1f, true).rotateX(0.08f);
+        var point = new Vector3f(0.5f, 0.25f, -5f);
+        var ndc = current.transformProject(new Vector3f(point));
+        var warp = FrameGenMath.reproject(current, previous, 1, -0.5, 0.2);
+        var expected = previous.transformProject(point.add(1f, -0.5f, 0.2f));
+        assertTrue(expected.equals(warp.transformProject(ndc), 1e-5f));
     }
 
     @Test
-    void reversedZ_depthReconstruction_works() {
-        // Test that depth reconstruction works for both Z conventions
-        // Near plane in Vulkan = 1.0, far = 0.0 (reversed-Z)
-        // Near plane in OpenGL = -1.0, far = 1.0
-        
-        // Test near plane in Vulkan ([0,1] depth)
-        float depthVulkanNear = 1.0f;
-        float ndcZ_Vulkan = depthVulkanNear * 2.0f - 1.0f; // = 1.0
-        assertEquals(1.0f, ndcZ_Vulkan, 1e-6f);
-        
-        // Test far plane in Vulkan
-        float depthVulkanFar = 0.0f;
-        float ndcZ_VulkanFar = depthVulkanFar * 2.0f - 1.0f; // = -1.0
-        assertEquals(-1.0f, ndcZ_VulkanFar, 1e-6f);
-    }
-
-    @Test
-    void warpMatrix_composition_isCorrect() {
-        Matrix4f currentProjection = new Matrix4f().perspective(
-            (float)Math.toRadians(70.0f), 16.0f/9.0f, 0.1f, 1000.0f
-        );
-        Matrix4f previousProjection = new Matrix4f(currentProjection);
-        
-        Matrix4f rotation = new Matrix4f().rotateY(0.01f);
-        Matrix4f previousRotation = new Matrix4f(rotation);
-        
-        // Compute warp: current -> previous
-        Matrix4f warp = new Matrix4f(currentProjection)
-            .mul(previousProjection)
-            .mul(new Matrix4f(previousRotation).invert())
-            .mul(new Matrix4f(currentProjection).invert());
-        
-        // Applying warp to a point on the image center should give small displacement
-        // This tests the matrix composition logic
-        assertNotNull(warp);
+    void jitterIsIndependentOfDepthAndDoesNotAccumulate() {
+        var clean = projection();
+        var shifted = new Matrix4f();
+        for (float z : new float[]{-1f, -100f}) {
+            FrameGenMath.jitter(clean, 0.001f, 0.002f, shifted);
+            var position = shifted.transformProject(new Vector3f(0, 0, z));
+            assertEquals(0.002f, position.x, 1e-6f);
+            assertEquals(-0.004f, position.y, 1e-6f);
+            assertEquals(projection(), clean);
+        }
     }
 }

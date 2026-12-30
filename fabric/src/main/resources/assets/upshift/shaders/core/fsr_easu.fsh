@@ -1,4 +1,4 @@
-#version 330
+#version 450
 
 // FSR 1 EASU (Efficient Accelerated Super-resolution Upscaler) - fragment pass.
 // Ported from the FidelityFX FSR 1 reference (MIT, Advanced Micro Devices, Inc.).
@@ -14,8 +14,8 @@ layout(std140) uniform FsrParams {
     vec4 con3;
 };
 
-in vec2 texCoord;
-out vec4 fragColor;
+layout(location = 0) in vec2 texCoord;
+layout(location = 0) out vec4 fragColor;
 
 vec3 tap(vec2 base, vec2 off) {
     return texture(InSampler, (base + off + vec2(0.5)) * con1.xy).rgb;

@@ -2,9 +2,9 @@ package dev.upshift.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.GpuSurface;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuSurface;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.upshift.config.FsrConfig;
 import dev.upshift.input.ToggleKey;
 import dev.upshift.optim.ClientOptimizations;
@@ -20,8 +20,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = Minecraft.class)
 public abstract class MinecraftMixin {
-    @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/GpuSurface;blitFromTexture(Lcom/mojang/blaze3d/systems/CommandEncoder;Lcom/mojang/blaze3d/textures/GpuTextureView;)V"))
+    @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE", target = "Lcom/mojang/renderpearl/api/device/GpuSurface;blitFromTexture(Lcom/mojang/renderpearl/api/commands/CommandEncoder;Lcom/mojang/renderpearl/api/textures/GpuTextureView;)V"))
     private void upshift$presentWithGeneratedFrames(GpuSurface surface, CommandEncoder encoder, GpuTextureView view, Operation<Void> original) {
+        if (dev.upshift.gpu.Backend.current() != dev.upshift.gpu.Backend.VULKAN) {
+            original.call(surface, encoder, view);
+            return;
+        }
         FrameGenPresenter.get().presentRealFrame(surface, encoder, view, original::call);
     }
 
@@ -30,7 +34,7 @@ public abstract class MinecraftMixin {
         PerfStats.get().beginRenderFrame();
     }
 
-    @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/GpuSurface;present()V"))
+    @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE", target = "Lcom/mojang/renderpearl/api/device/GpuSurface;present()V"))
     private void upshift$measurePresent(GpuSurface surface, Operation<Void> original) {
         original.call(surface);
         PerfStats.get().endRenderFrame();

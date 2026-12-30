@@ -3,7 +3,6 @@ package dev.upshift.mixin;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import dev.upshift.render.FrameGenPresenter;
 import dev.upshift.render.UpscaleManager;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.renderer.GameRenderer;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -30,10 +29,25 @@ public abstract class GameRendererMixin {
         return this.upshift$windowTarget;
     }
 
+    @org.spongepowered.asm.mixin.injection.ModifyArg(method = "renderLevel", index = 0,
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;"))
+    private org.joml.Matrix4f upshift$projection(org.joml.Matrix4f projection) {
+        if (dev.upshift.gpu.Backend.current() != dev.upshift.gpu.Backend.VULKAN) return projection;
+        return UpscaleManager.get().projectWorld(projection, this.upshift$windowTarget != null);
+    }
+
+    @Inject(method = "close", at = @At("HEAD"))
+    private void upshift$release(CallbackInfo ci) {
+        FrameGenPresenter.get().close();
+        UpscaleManager.get().close();
+    }
+
     @Inject(method={"renderLevel"}, at={@At(value="HEAD")}, cancellable=true)
-    private void upshift$beginWorld(DeltaTracker tracker, CallbackInfo ci) {
+    private void upshift$beginWorld(CallbackInfo ci) {
+        if (dev.upshift.gpu.Backend.current() != dev.upshift.gpu.Backend.VULKAN) return;
         UpscaleManager.get().probeFps();
         if (UpscaleManager.get().menuFrame(this.mainRenderTarget)) {
+            FrameGenPresenter.get().reset();
             ci.cancel();
             return;
         }
@@ -44,14 +58,17 @@ public abstract class GameRendererMixin {
         }
     }
 
-    @Inject(method={"renderLevel"}, at={@At(value="RETURN")})
-    private void upshift$endWorld(DeltaTracker tracker, CallbackInfo ci) {
+    @Inject(method={"renderLevel"}, at=@At(value="INVOKE", target="Lnet/minecraft/client/renderer/GameRenderer;render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V"))
+    private void upshift$endWorld(CallbackInfo ci) {
+        if (dev.upshift.gpu.Backend.current() != dev.upshift.gpu.Backend.VULKAN) return;
+        RenderTarget scene = this.mainRenderTarget;
         RenderTarget window = this.upshift$windowTarget;
         if (window != null) {
             this.upshift$windowTarget = null;
             this.mainRenderTarget = window;
-            UpscaleManager.get().endWorld(window);
+
         }
+        UpscaleManager.get().finishScene(scene, window);
         FrameGenPresenter.get().captureWorld();
         UpscaleManager.get().recordPose();
     }

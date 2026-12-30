@@ -10,7 +10,7 @@ import net.minecraft.resources.Identifier;
 public final class ToggleKey {
     public static final KeyMapping MAPPING = new KeyMapping(
         "key.upshift.toggle_upscaling",
-        InputConstants.Type.KEYSYM,
+        InputConstants.Type.KEYBOARD,
         InputConstants.KEY_F9,
         KeyMapping.Category.register(Identifier.parse("upshift:controls"))
     );

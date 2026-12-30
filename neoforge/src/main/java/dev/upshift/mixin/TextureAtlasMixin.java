@@ -6,12 +6,8 @@ import dev.upshift.optim.UpshiftAnimationState;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Tags each {@code SpriteContents$AnimationState} with its sprite's resource
@@ -30,15 +26,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(value = TextureAtlas.class)
 public abstract class TextureAtlasMixin {
-    @Unique
-    private int upshift$frameCounter;
-
-    @Inject(method = "tick", at = @At(value = "HEAD"), cancellable = true)
-    private void upshift$throttleAnimation(CallbackInfo callback) {
-        // The animation throttle is now handled by per-sprite gating in AnimationStateMixin.
-        // This inject remains as a fallback for when the mixin fails to apply.
-    }
-
     /**
      * Wraps the call to {@code TextureAtlasSprite.createAnimationState} inside
      * {@code TextureAtlas.upload} to tag the created {@code AnimationState}
@@ -48,14 +35,14 @@ public abstract class TextureAtlasMixin {
         method = "upload",
         at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;createAnimationState(Lcom/mojang/blaze3d/buffers/GpuBufferSlice;I)Lnet/minecraft/client/renderer/texture/SpriteContents$AnimationState;",
+            target = "Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;createAnimationState(Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;I)Lnet/minecraft/client/renderer/texture/SpriteContents$AnimationState;",
             ordinal = 0
         ),
         require = 0
     )
     private SpriteContents.AnimationState upshift$tagAnimationState(
         TextureAtlasSprite sprite,
-        com.mojang.blaze3d.buffers.GpuBufferSlice slice,
+        com.mojang.renderpearl.api.buffers.GpuBufferSlice slice,
         int mipLevel,
         Operation<SpriteContents.AnimationState> original
     ) {

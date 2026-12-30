@@ -12,6 +12,7 @@ base {
 
 repositories {
     mavenCentral()
+    maven { url = "https://api.modrinth.com/maven"; content { includeGroup "maven.modrinth" } }
 }
 
 neoForge {
@@ -39,23 +40,34 @@ neoForge {
     }
 }
 
-dependencies {
-    // Sodium ships from the project folder, like the Fabric build. The API jar
-    // is compile-only; the full mod jar is loaded in the development client so
-    // the settings page can be checked. Players get Sodium from their own mods
-    // folder, and Upshift works without it.
-    compileOnly files("sodium-neoforge-api-${project.sodium_version}.jar")
-    runtimeOnly files("sodium-neoforge-${project.sodium_version}.jar")
+configurations { sodiumBundle }
+def unpackSodium = tasks.register("unpackSodium", Sync) {
+    from({ zipTree(configurations.sodiumBundle.singleFile) }) {
+        include "META-INF/jarjar/*-mod.jar"
+        eachFile { path = name }
+    }
+    into layout.buildDirectory.dir("sodium")
+}
 
-    // Mod Menu is only here for checking the in-game mod list in the
-    // development client; it is not a dependency of the built jar.
-    runtimeOnly files("modmenu-26.2-neoforge.jar")
+dependencies {
+    compileOnly fileTree(unpackSodium.map { it.destinationDir }).builtBy(unpackSodium)
+    sodiumBundle "maven.modrinth:sodium:${project.sodium_version}"
+    runtimeOnly "maven.modrinth:sodium:${project.sodium_version}"
 
     // JNA ships with Minecraft (5.17.0); compile against the bundled version and
     // do not repackage it. jna-platform provides the WMI helpers used to read
     // sensors published by LibreHardwareMonitor/OpenHardwareMonitor.
     compileOnly "net.java.dev.jna:jna:5.17.0"
     compileOnly "net.java.dev.jna:jna-platform:5.17.0"
+
+    // MDG does not include Minecraft libraries on the unit test classpath.
+    def os = System.getProperty("os.name").toLowerCase(Locale.ROOT)
+    def platform = os.contains("win") ? "windows" : os.contains("mac") ? "macos" : "linux"
+    def arch = System.getProperty("os.arch") in ["aarch64", "arm64"] ? "-arm64" : ""
+    ["lwjgl", "lwjgl-shaderc"].each { lib ->
+        testImplementation "org.lwjgl:${lib}:3.4.3-mojang"
+        testRuntimeOnly "org.lwjgl:${lib}:3.4.3-mojang:natives-${platform}${arch}"
+    }
 
     // Testing
     testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
@@ -66,7 +78,12 @@ dependencies {
 }
 
 java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
     withSourcesJar()
+}
+
+tasks.named("downloadAssets") {
+    javaExecutable.set(javaToolchains.launcherFor(java.toolchain).map { it.executablePath.asFile.absolutePath })
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -90,3 +107,5 @@ jar {
 test {
     useJUnitPlatform()
 }
+
+apply from: "../vulkan/kernels.gradle"

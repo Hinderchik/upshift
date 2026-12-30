@@ -2,7 +2,7 @@
 
 Render less, see more. Upshift renders the world at a lower internal resolution, then
 resolves it back with a real upscaler (FSR 1 EASU/RCAS, NVIDIA Image Scaling, or the
-built-in temporal accumulate), and can present extra interpolated frames on any GPU at
+built-in temporal accumulate), and can present extra interpolated frames on Vulkan at
 2x, 3x or 4x.
 
 Client-side Fabric mod. The settings page lives inside Sodium's video settings
@@ -12,12 +12,12 @@ Client-side Fabric mod. The settings page lives inside Sodium's video settings
 
 | Компонент | Версия |
 |-----------|--------|
-| Minecraft | 26.2 |
+| Minecraft | 26.4 |
 | Java | 25 |
-| Fabric Loader | 0.19.5+ |
-| Fabric Loom | 1.17.21 |
-| Gradle | 9.5.1 (wrapper в комплекте) |
-| Sodium | 0.9.2+mc26.2 (опционально, для страницы настроек) |
+| Fabric Loader | 0.20.1+ |
+| Fabric Loom | 1.19.7 |
+| Gradle | 9.8.0 (wrapper в комплекте) |
+| Sodium | 0.9.4+mc26.4 (опционально, для страницы настроек) |
 
 ## Сборка
 
@@ -25,8 +25,8 @@ Client-side Fabric mod. The settings page lives inside Sodium's video settings
 .\gradlew.bat build
 ```
 
-Готовый мод: `build/libs/upshift-1.6.5.jar`.
-Исходники: `build/libs/upshift-1.6.5-sources.jar`.
+Готовый мод: `build/libs/upshift-1.9.1.jar`.
+Исходники: `build/libs/upshift-1.9.1-sources.jar`.
 
 Запуск клиента для отладки:
 
@@ -71,35 +71,7 @@ src/main/resources/
 
 ## Генерация кадров
 
-Встроенный генератор живёт на странице «Frame generation» и не требует нативных
-библиотек: он работает и на OpenGL, и на Vulkan.
-
-| Опция | По умолчанию | Что делает |
-|---|---|---|
-| Frame generator | выкл. | `Built-in` включает встроенный генератор. Вендорские варианты (FSR-FG, DLSS-FG, XeSS-FG) требуют свой runtime. |
-| Frame generation multiplier | 2x | Сколько изображений получает дисплей на каждый отрисованный кадр: 1x — только настоящий кадр, 2x — один дополнительный, 3x — два, 4x — три. |
-| Force exact multiplier | выкл. | Отключает адаптивное ограничение и всегда показывает выбранное число кадров. |
-
-Дополнительный кадр — это последнее готовое изображение (вместе с HUD),
-повёрнутое на предсказанный угол камеры. Поворот камеры в clip-space является
-гомографией, поэтому хватает одного чтения текстуры: буфер глубины не нужен, а
-изображение не рассыпается на краях. Предсказание берётся из двух предыдущих
-поз камеры (`current * slerp(identity, previous⁻¹ * current, fraction)`), а само
-изображение выдаётся через обычную поверхность окна — тем же путём, что и
-настоящий кадр, на обоих бэкендах.
-
-По умолчанию количество дополнительных кадров адаптивное: генератор вычитает
-время, потраченное на их показ, из измеренного интервала между настоящими
-кадрами и добавляет столько, сколько ещё помещается в частоту обновления. Если
-дисплей уже заполнен настоящими кадрами, лишние не показываются. «Force exact
-multiplier» снимает это ограничение.
-
-Генератор не работает при открытом экране, на паузе и в свёрнутом окне; при
-слишком маленьком или слишком большом повороте камеры (телепорт) кадр
-пропускается вместо смазывания. Если показ дополнительного кадра всё же
-сорвался, поверхность освобождается, а генератор ставится на паузу и через
-несколько секунд пробует снова — игра тем временем продолжает рисовать обычные
-кадры.
+Встроенный генератор запрашивает от одного до трёх промежуточных кадров между двумя реальными. Фактическое число зависит от темпа вывода и доступности истории. Мод сохраняет изображение мира до отрисовки руки и HUD, а при выводе берёт изменившиеся пиксели из окончательного кадра. Поддержка внешних SDK DLSS, FSR FG и XeSS FG в сборку не входит.
 
 ## Оптимизации
 
@@ -164,7 +136,7 @@ multiplier» снимает это ограничение.
 Миксин этапа 4: `MobAiThrottleMixin` — `@WrapOperation` на `Sensing.tick` и
 `GoalSelector.tick` внутри `Mob.serverAiStep`, без `@Overwrite`.
 
-Кэш рецептов для печей не добавлен: в 26.2 ваниль уже использует
+Кэш рецептов для печей не добавлен: в 26.4 ваниль уже использует
 `RecipeManager.createCheck(...)` / `CachedCheck` в
 `AbstractFurnaceBlockEntity.quickCheck`, так что отдельный миксин ничего бы не
 дал.
@@ -193,17 +165,7 @@ changelog из `CHANGELOG.md`, и загружает JAR через `/upload-fil
 
 ## Зависимости
 
-- `sodium-fabric-0.9.2+mc26.2.jar` в корне проекта подключён как `modCompileOnly`
-  (нужен только для компиляции `SodiumConfigEntry`, в JAR мода не попадает).
-- JNA (`net.java.dev.jna:jna:5.14.0`) — для NVML-мониторинга GPU.
-- Нативные библиотеки (`upshift_core`, `nvngx`, `xess`, `ffx`) опциональны:
-  без них работают FSR 1, NIS и встроенный temporal accumulate.
-
-## Маппинги
-
-Проект использует Yarn `1.21.4+build.1:v2`, так как официальных маппингов для
-26.2 в публичных репозиториях нет. Loom предупреждает, что маппинги собраны для
-другой версии — это ожидаемо.
+Loom использует имена из клиента Minecraft 26.4 без Yarn. Для запуска нужны Fabric API и Fabric Loader. Sodium подключается из Maven Modrinth. Подробнее см. [описание порта](../PORT-26.4.md).
 
 ## Лицензия
 

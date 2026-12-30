@@ -1,4 +1,4 @@
-#version 330
+#version 450
 
 // Fast upscale: hardware bilinear for the resize, then one contrast-adaptive sharpening
 // kernel in the same pass. One fullscreen draw, five texture taps, no intermediate texture.
@@ -10,8 +10,8 @@ layout(std140) uniform FastParams {
     vec4 Params;   // x: sharpening weight, yz: 1/internal width, 1/internal height
 };
 
-in vec2 texCoord;
-out vec4 fragColor;
+layout(location = 0) in vec2 texCoord;
+layout(location = 0) out vec4 fragColor;
 
 float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
@@ -37,7 +37,7 @@ void main() {
     // Same idea as RCAS: throttle the kernel where contrast is already at the extremes, so
     // ringing does not appear on flat colour or on hard edges.
     float amp = sqrt(clamp(min(mn, 2.0 - mx) / max(mx, 1.0e-5), 0.0, 1.0));
-    float weight = amp * -Params.x;
+    float weight = -0.1875 * amp * clamp(Params.x, 0.0, 1.0);
     vec3 sharp = (n + s + w + e) * weight + c;
     sharp /= (1.0 + 4.0 * weight);
 
