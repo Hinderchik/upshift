@@ -1,0 +1,38 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All Rights Reserved"
+issueTrackerURL = "https://github.com/XunKal1/upshift/issues"
+
+[[mods]]
+modId = "upshift"
+version = "${version}"
+displayName = "UpShift"
+iconFile = "icon.png"
+authors = "XunKal1"
+description = '''
+Vulkan upscaling and frame generation for Minecraft 26.4.1.
+'''
+
+[[mixins]]
+config = "upshift.mixins.json"
+
+[[dependencies.upshift]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.4.1.7-beta,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.upshift]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.4.1,26.5)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.upshift]]
+modId = "sodium"
+type = "optional"
+versionRange = "[0.9.4,)"
+ordering = "AFTER"
+side = "CLIENT"

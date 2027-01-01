@@ -1,4 +1,4 @@
-name: Upshift Builds
+name: UpShift Builds
 
 on:
   schedule:
@@ -6,6 +6,7 @@ on:
   workflow_dispatch:  # Manual trigger
   push:
     branches: [ main ]
+    tags: ['v*']
     paths-ignore:
       - '**.md'
 
@@ -14,101 +15,98 @@ permissions:
 
 concurrency:
   group: upshift-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  fabric:
-    name: Fabric
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        loader: [fabric, neoforge]
+        minecraft: ['1.21.1', '26.2', '26.4', '26.4.1']
+    name: ${{ matrix.loader }} / ${{ matrix.minecraft }}
     runs-on: ubuntu-latest
+    env:
+      PROJECT: ${{ matrix.loader }}/${{ matrix.minecraft }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 25
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '25'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Make Gradle wrappers executable
-        run: chmod +x fabric/gradlew fabric/upshift-vr-edition/gradlew
-
-      - name: Build Fabric base
-        working-directory: ./fabric
-        run: ./gradlew --no-daemon build
-
-      - name: Check Fabric VR target
-        id: vr
-        working-directory: ./fabric
+          distribution: temurin
+          java-version: |
+            21
+            25
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and test
         run: |
-          if grep -Fqx "$(grep '^minecraft_version=' gradle.properties)" upshift-vr-edition/gradle.properties; then
-            echo 'compatible=true' >> "$GITHUB_OUTPUT"
-          else
-            echo '::notice::Fabric VR Edition targets a different Minecraft release.'
+          cd "$PROJECT"
+          bash gradlew build --no-daemon --no-parallel --max-workers=1 -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64,JAVA_HOME_25_X64
+          if [[ -f upshift-vr-edition/build.gradle ]]; then
+            bash gradlew -p upshift-vr-edition build --no-daemon --no-parallel --max-workers=1
           fi
-
-      - name: Build Fabric VR Edition
-        if: steps.vr.outputs.compatible == 'true'
-        working-directory: ./fabric/upshift-vr-edition
-        run: ./gradlew --no-daemon build
-
-      - name: Upload Fabric artifacts
-        uses: actions/upload-artifact@v4
+          if [[ -d upshift-vr-edition ]]; then
+            ls upshift-vr-edition/build/libs/*.jar
+          fi
+      - name: Package installable JARs
+        env:
+          LOADER: ${{ matrix.loader }}
+          MC: ${{ matrix.minecraft }}
+        run: |
+          mkdir dist
+          for kind in base vr; do
+            folder="$PROJECT"
+            if [[ "$kind" == vr ]]; then
+              folder="$PROJECT/upshift-vr-edition"
+              [[ -d "$folder" ]] || continue
+            fi
+            mapfile -t jars < <(find "$folder/build/libs" -maxdepth 1 -name '*.jar' ! -name '*-sources.jar')
+            [[ ${#jars[@]} == 1 ]]
+            jar="${jars[0]}"
+            unzip -tq "$jar"
+            version="${jar##*-}"
+            prefix=UpShift
+            if [[ "$kind" == vr ]]; then prefix=UpShift-VR; fi
+            cp "$jar" "dist/$prefix-$LOADER-mc$MC-$version"
+          done
+      - uses: actions/upload-artifact@v4
         with:
-          name: upshift-fabric-${{ github.run_number }}
-          path: |
-            fabric/build/libs/*.jar
-            fabric/upshift-vr-edition/build/libs/*.jar
+          name: upshift-${{ matrix.loader }}-${{ matrix.minecraft }}-${{ github.run_number }}
+          path: dist/*.jar
           if-no-files-found: error
           retention-days: 14
 
-  neoforge:
-    name: NeoForge
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 25
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          distribution: 'temurin'
-          java-version: '25'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Make Gradle wrappers executable
-        run: chmod +x neoforge/gradlew neoforge/upshift-vr-edition/gradlew
-
-      - name: Build NeoForge base
-        working-directory: ./neoforge
-        run: ./gradlew --no-daemon build
-
-      - name: Check NeoForge VR target
-        id: vr
-        working-directory: ./neoforge
+          pattern: upshift-*
+          merge-multiple: true
+          path: dist
+      - name: Verify the full set and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if grep -Fqx "$(grep '^minecraft_version=' gradle.properties)" upshift-vr-edition/gradle.properties; then
-            echo 'compatible=true' >> "$GITHUB_OUTPUT"
-          else
-            echo '::notice::NeoForge VR Edition targets a different Minecraft release.'
+          cd dist
+          for loader in fabric neoforge; do
+            for mc in 1.21.1 26.2 26.4 26.4.1; do
+              ls "UpShift-$loader-mc$mc-"*.jar
+            done
+            for mc in 1.21.1 26.2; do
+              ls "UpShift-VR-$loader-mc$mc-"*.jar
+            done
+          done
+          jars=(*.jar)
+          [[ ${#jars[@]} == 12 ]]
+          sha256sum *.jar > SHA256SUMS.txt
+          notes=(--generate-notes)
+          if [[ -f "../docs/releases/$GITHUB_REF_NAME.md" ]]; then
+            notes=(--notes-file "../docs/releases/$GITHUB_REF_NAME.md")
           fi
-
-      - name: Build NeoForge VR Edition
-        if: steps.vr.outputs.compatible == 'true'
-        working-directory: ./neoforge/upshift-vr-edition
-        run: ./gradlew --no-daemon build
-
-      - name: Upload NeoForge artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: upshift-neoforge-${{ github.run_number }}
-          path: |
-            neoforge/build/libs/*.jar
-            neoforge/upshift-vr-edition/build/libs/*.jar
-          if-no-files-found: error
-          retention-days: 14
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "UpShift $GITHUB_REF_NAME" "${notes[@]}" *.jar SHA256SUMS.txt

@@ -62,3 +62,9 @@ Thumbs.db
 CURSEFORGE_SUMMARY.txt
 Curse.txt
 /.tools/
+
+**/run/
+/fabric/*/dev/
+/neoforge/*/dev/
+/*/*/*.log
+/*/*/upshift-vr-edition/*.log

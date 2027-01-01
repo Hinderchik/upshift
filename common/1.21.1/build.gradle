@@ -1,0 +1,125 @@
+group = 'dev.upshift'
+version = project.mod_version
+base.archivesName = "upshift-${loaderName}-${minecraft_version}"
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+tasks.withType(JavaCompile).configureEach { options.release = 21; options.encoding = 'UTF-8' }
+
+def shared = file('../../common/1.21.1')
+sourceSets {
+    main.java.srcDir(file('../../common/benchmark'))
+    main.java.srcDir(new File(shared,'java'))
+    main.resources.srcDir(new File(shared,'resources'))
+    test.java.srcDir(new File(shared,'test'))
+    test.java.srcDir(file('../../vulkan/test/dev/upshift/setup'))
+    vr {
+        java.srcDirs = ['upshift-vr-edition/src/main/java', new File(shared,'vr')]
+        resources.srcDirs = ['upshift-vr-edition/src/main/resources']
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+repositories {
+    maven { url = 'https://api.modrinth.com/maven'; content { includeGroup 'maven.modrinth' } }
+}
+dependencies {
+    def vive = 'maven.modrinth:vivecraft:' + (loaderName == 'fabric' ? 'SADSfiPo' : 'zNpVZU5s')
+    vrCompileOnly(vive)
+    if (providers.gradleProperty('withVr').isPresent()) {
+        if (loaderName == 'fabric') {
+            modRuntimeOnly(vive)
+            // Loom removes nested jars when remapping. Expose Vivecraft's own
+            // dependencies on the development classpath only.
+            def bundle = configurations.detachedConfiguration(project.dependencies.create(vive))
+            def nested = zipTree(bundle.singleFile).matching { include 'META-INF/jars/*.jar' }
+            nested.files.each { lib ->
+                if (lib.name.startsWith('fabric-')) modRuntimeOnly(files(lib))
+                else runtimeOnly(files(lib))
+            }
+        } else {
+            runtimeOnly(vive)
+        }
+    }
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test { useJUnitPlatform() }
+[processResources, processVrResources].each { task ->
+    task.inputs.properties([modVersion: mod_version, vrVersion: vr_version])
+    task.filesMatching(['fabric.mod.json','META-INF/neoforge.mods.toml']) {
+        expand(modVersion: project.mod_version, vrVersion: project.vr_version)
+    }
+}
+jar { from('LICENSE') }
+def addon = tasks.register('vrJar', Jar) {
+    archiveBaseName = "upshift-vr-${loaderName}-${minecraft_version}"
+    archiveVersion = project.vr_version
+    destinationDirectory = layout.projectDirectory.dir('upshift-vr-edition/build/libs')
+    from sourceSets.vr.output
+    from 'LICENSE'
+}
+assemble.dependsOn addon
+clean { delete 'upshift-vr-edition/build' }
+
+// Keep the same filter math as 26.4.1. These kernels write one pixel per
+// invocation, so the legacy renderer can run them as fragment programs.
+def kernels = file('../../vulkan/shaders')
+def core = file('../../fabric/26.4.1/src/main/resources/assets/upshift')
+def legacyShaders = tasks.register('legacyShaders') {
+    def output = layout.buildDirectory.dir('generated/legacyShaders')
+    inputs.dir kernels
+    inputs.file new File(core,'shaders/core/nis_scale.fsh')
+    outputs.dir output
+    doLast {
+        def dest = new File(output.get().asFile,'assets/upshift/shaders')
+        dest.mkdirs()
+        def nis = new File(core,'shaders/core/nis_scale.fsh').getText('UTF-8')
+            .replace('#version 450','#version 150')
+            .replace('layout(location = 0) ', '')
+            .replace('in vec2 texCoord;', 'in vec2 uv;\n#define texCoord uv')
+        new File(dest,'nis.fsh').setText(nis,'UTF-8')
+        ['sgsr1','cas','sgsr2/convert','sgsr2/upscale','smaa/edge','smaa/weights','smaa/blend','smaa/resolve'].each { id ->
+            def src = new File(kernels,id+'.comp').getText('UTF-8').replace('\r','')
+                .replace('#version 450','#version 150\nout vec4 fragColor;\nuniform ivec2 OutputSize;')
+                .replaceAll(/(?m)^layout\(local_size.*|^layout\(binding=10.*$/,'')
+                .replaceAll(/layout\(binding=\d+\) /,'')
+                .replace('layout(binding=0,std140) uniform Params','struct Params')
+                .replace('} cb;', '}; uniform Params cb;')
+                .replace('gl_GlobalInvocationID.xy','gl_FragCoord.xy')
+                .replace('imageSize(rw_result)','OutputSize')
+                .replace('1.0 - textureGather(InputDepth','textureGather(InputDepth')
+                .replaceAll(/imageStore\(rw_result,\s*pixel,\s*(.*)\);/,'fragColor = $1;')
+                .replace('#include "smaa.glsl"',new File(kernels,'include/smaa.glsl').getText('UTF-8'))
+            src = src.replace('#define SMAA_GLSL_4 1','#define SMAA_GLSL_3 1')
+            if (id.startsWith('sgsr')) {
+                src = src.replace('textureGather(', 'gather4(').replace('out vec4 fragColor;', '''
+out vec4 fragColor;
+vec4 gather4(sampler2D img, vec2 uv, int c) {
+    ivec2 size = textureSize(img,0);
+    ivec2 p = ivec2(floor(uv*vec2(size)-0.5));
+    ivec2 lo = clamp(p,ivec2(0),size-1);
+    ivec2 hi = clamp(p+1,ivec2(0),size-1);
+    return vec4(texelFetch(img,ivec2(lo.x,hi.y),0)[c],texelFetch(img,hi,0)[c],
+                texelFetch(img,ivec2(hi.x,lo.y),0)[c],texelFetch(img,lo,0)[c]);
+}
+''')
+            }
+            if (src.contains('rw_result')) throw new GradleException("Incomplete fragment conversion for "+id)
+            new File(dest,id.replace('/','_')+'.fsh').setText(src,'UTF-8')
+        }
+    }
+}
+processResources {
+    from legacyShaders
+    from '../../vulkan/resources'
+    from(new File(core,'nis')) { into 'assets/upshift/nis' }
+}
+
+if (providers.gradleProperty('withVr').isPresent()) {
+    if (loaderName == 'fabric') {
+        tasks.named('runClient',JavaExec) {
+            dependsOn addon
+            classpath += files(addon)
+        }
+    } else {
+        neoForge.mods.create('upshift_vr') { sourceSet sourceSets.vr }
+    }
+}

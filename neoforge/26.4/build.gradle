@@ -1,0 +1,21 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+apply from: '../26.4.1/loader.gradle'
+
+// Both patch versions use the same Java, assets and renderer. Only the
+// loader manifest and development dependencies differ.
+sourceSets {
+    main.java.srcDir('../26.4.1/src/main/java')
+    main.resources.srcDir('../26.4.1/src/main/resources')
+    test.java.srcDir('../26.4.1/src/test/java')
+}
+processResources {
+    filesMatching(['fabric.mod.json','META-INF/neoforge.mods.toml']) {
+        filter { line -> line.replace('26.4.1.7-beta','26.4.0.34-beta')
+            .replace('[26.4.1,26.5)','[26.4]').replace('~26.4.1','26.4')
+            .replace('26.4.1','26.4').replace('0.170.1','0.169.4') }
+    }
+}

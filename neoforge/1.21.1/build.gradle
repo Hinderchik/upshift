@@ -1,0 +1,18 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version "${moddev_version}"
+}
+repositories { mavenCentral() }
+neoForge {
+    enable {
+        version = project.neoforge_version
+        disableRecompilation = true
+    }
+    runs { client { client() } }
+    mods { upshift { sourceSet sourceSets.main } }
+}
+ext.loaderName = 'neoforge'
+apply from: '../../common/1.21.1/build.gradle'
+
+// The plain JUnit worker does not inherit Minecraft's runtime libraries.
+dependencies { testRuntimeOnly 'com.google.code.gson:gson:2.10.1' }

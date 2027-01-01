@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "upshift",
+  "name": "UpShift",
+  "version": "${modVersion}",
+  "authors": [
+    "XunKal1"
+  ],
+  "license": "All Rights Reserved",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.upshift.legacy.Client"
+    ]
+  },
+  "mixins": [
+    "upshift121.mixins.json"
+  ],
+  "depends": {
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabricloader": ">=0.16.0"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "package": "dev.upshift.legacy.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "MinecraftMixin",
+    "GameRendererMixin",
+    "LevelRendererMixin",
+    "TargetAccess",
+    "CameraMixin",
+    "HudMixin",
+    "EntityCullMixin",
+    "BlockEntityCullMixin",
+    "ParticleCullMixin",
+    "AtlasMixin",
+    "FontWidthMixin",
+    "MobAiThrottleMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

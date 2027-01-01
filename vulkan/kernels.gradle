@@ -1,8 +1,9 @@
 // All GLSL compute kernels are compiled offline. Only SPIR-V, binding maps,
 // lookup data and licenses are included in the mod.
-def shared = file("../vulkan")
+def shared = file("../../vulkan")
 def spirv = layout.buildDirectory.dir("generated/upshiftSpirv")
 sourceSets {
+    main.java.srcDir(file('../../common/benchmark'))
     main.java.srcDir(new File(shared, "java"))
     main.resources.srcDir(new File(shared, "resources"))
     test.java.srcDir(new File(shared, "test"))

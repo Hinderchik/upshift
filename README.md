@@ -1,60 +1,138 @@
 <p align="center">
-  <img src="fabric/src/main/resources/assets/upshift/icon.png" width="88" height="88" alt="">
-</p>
-
-<h1 align="center">Upshift</h1>
-
-<p align="center">
-  Upscaling and frame generation for Minecraft Java Edition’s native Vulkan renderer<br>
-  <strong>26.4</strong> · Java 25 · Fabric &amp; NeoForge
+  <img src="docs/1.21.1/banner.png" width="100%" alt="UpShift for Minecraft Java Edition on Fabric and NeoForge">
 </p>
 
 <p align="center">
-  <a href="https://www.curseforge.com/minecraft/mc-mods/upshift">CurseForge</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#sodium-settings">Sodium settings</a> ·
-  <a href="#image-quality">Image quality</a> ·
-  <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#build-from-source">Build from source</a>
+  <strong>Keep the world sharp at native resolution or render fewer pixels for more FPS.</strong><br>
+  Try both in your own world with a 12-second test.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Hinderchik/upshift/releases/latest"><b>Download</b></a>　·　<a href="https://www.curseforge.com/minecraft/mc-mods/upshift">CurseForge</a>　·　
+  <a href="#quick-start">Install</a>　·　
+  <a href="#gallery">Screenshots</a>　·　
+  <a href="#settings">Settings</a>　·　
+  <a href="#benchmarks">Benchmarks</a>　·　
+  <a href="#build-from-source">Build</a>
 </p>
 
 ## Quick start
 
-1. Pick the Upshift JAR for your loader and put it in your `mods` folder. Fabric also needs Fabric API. Install Sodium 0.9.4 for Minecraft 26.4 if you want to change settings in the game.
-2. Select **Prefer Vulkan** in Minecraft, or keep **Default** if the game already uses Vulkan. Upshift uses Minecraft’s own renderer. You don’t need VulkanMod or vendor DLLs.
-3. Open **Options → Video Settings → Upshift → Upscaling**. Try **SGSR 2** with **Quality** and leave frame generation off while you compare it with native resolution.
+1. Choose your **Minecraft version** and **loader**. Put one matching base JAR in the client’s `mods` folder. Install Fabric API for the Fabric 26.x builds.
+2. Enter a world and find a safe place to stand. Run **Auto setup** or skip it and open the menu later with <kbd>F8</kbd>.
+3. Use <kbd>F9</kbd> to pause or resume upscaling. The world keeps its own render scale while the interface stays at display resolution.
 
-Without Sodium, close the game and edit `config/upshift.json` after the first launch.
+| Minecraft | Java | Fabric | NeoForge | Renderer |
+| :--- | :---: | :---: | :---: | :--- |
+| **1.21.1** | 21 | [Base + VR](fabric/1.21.1) | [Base + VR](neoforge/1.21.1) | OpenGL · Fast or Fancy |
+| **26.2** | 25 | [Base + VR](fabric/26.2) | [Base + VR](neoforge/26.2) | Original 26.2 graphics backend |
+| **26.4** | 25 | [Base](fabric/26.4) | [Base](neoforge/26.4) | Prefer Vulkan |
+| **26.4.1** | 25 | [Base](fabric/26.4.1) | [Base](neoforge/26.4.1) | Prefer Vulkan |
 
-## Sodium settings
+The table links to source projects. [GitHub Actions](https://github.com/Hinderchik/upshift/actions/workflows/nightly.yml) packages builds by loader and Minecraft version. Sodium is optional.
 
-| Page | What you can change |
-| --- | --- |
-| Performance preset | Apply a performance profile before you fine-tune individual settings. |
-| Upscaling | Choose the upscaler, quality preset or internal resolution. Adjust SMAA, sharpening and the performance overlay. |
-| Frame generation | Choose the frame generator and multiplier. |
-| Optimizations | Set distance limits for entities and particles, adjust texture animations, cache HUD text or reduce how often distant mobs run their AI. |
+## Gallery
 
-### Which mode should I use?
+### Minecraft 1.21.1　·　Native vs TAAU
 
-If a native frame already takes less than 5 ms, try **SGSR 2** or **FSR 1** first. On our GTX 750 Ti, SGSR 2 saved just 0.07 ms per frame in a quiet forest. If jagged edges bother you more than frame rate, keep the resolution at 100% and turn on SMAA.
+[![One-to-one crops of birch trees and the riverbank at native 1080p and with TAAU at 67 percent](docs/1.21.1/comparison.png)](docs/1.21.1/comparison.png)
 
-| Goal | Settings |
-| --- | --- |
-| Smooth edges at native resolution | Turn the upscaler off and choose SMAA 1x or T2x. T2x alternates between two sample positions and uses the previous frame. |
-| Upscale a single frame | Pick FSR 1, NIS or SGSR 1. You can apply SMAA before upscaling. Enable **Full EASU upscale** for the full FSR 1 path with EASU and RCAS. |
-| Reconstruct detail across frames | Choose TAAU, FSR 2.2.1, FSR 3.1.4 or SGSR 2. Each handles its own anti-aliasing. |
-| Sharpen the result | Adjust **AMD CAS sharpness** at native resolution or after any upscaler. Set it to 0 to skip the pass. RCAS also works at native resolution. |
+<p align="center">
+  <b>1920 × 1080</b>　·　Fabric　·　OpenGL　·　9 chunks　·　Frame generation off<br>
+  <a href="docs/1.21.1/native.png">Native</a>　/　
+  <a href="docs/1.21.1/native-taa.png">Native TAA</a>　/　
+  <a href="docs/1.21.1/taau-67.png">TAAU</a>　/　
+  <a href="docs/1.21.1/fsr1-67.png">FSR 1</a>　/　
+  <a href="docs/1.21.1/sgsr2-67.png">SGSR 2</a>
+</p>
 
-### Frame generation
+Follow the birch trunks down to the water. TAAU smooths the steps along the shore, with softer detail in the leaves. Click any comparison to inspect the crops at 1:1, or open a full-resolution PNG above.
 
-The built-in generator can insert up to one frame at 2×, two at 3× or three at 4× between rendered frames. The actual count depends on frame pacing and how much frame history is available.
+<details>
+<summary><b>Native TAA at 100%</b> · same resolution, temporal filtering on the right</summary>
 
-Upshift captures the world before Minecraft draws the hand and HUD. It then copies changed pixels from the finished frame to keep the interface out of the interpolation. Fast-moving entities can still leave trails because Upshift estimates their motion from the image. This build doesn’t include the DLSS, FSR FG or XeSS FG SDKs.
+![Native beside Native TAA at full resolution](docs/1.21.1/aa.png)
 
-## Image quality
+</details>
 
-### Native 1080p vs. FSR 3.1.4 at 67%
+<details>
+<summary><b>FSR 1 vs SGSR 2</b> · spatial and temporal reconstruction at 67%</summary>
+
+![FSR 1 and SGSR 2 from the same camera](docs/1.21.1/spatial-temporal.png)
+
+</details>
+
+<details>
+<summary>How we matched the screenshots</summary>
+
+The Fabric 1.21.1 client ran with UpShift and no other gameplay or graphics mods. We froze the single-player world and held the player at `(-40.5, 84, 65.5)`, yaw 240°, pitch 15°. Each mode had 84 frames to settle. The [first](docs/1.21.1/native.png) and [last](docs/1.21.1/native-repeat.png) native PNGs matched byte for byte.
+
+Native and Native TAA rendered at **1920 × 1080**. TAAU, FSR 1 and SGSR 2 rendered at **1286 × 724** and output 1080p. Dynamic resolution, sharpening, SMAA, the HUD and frame generation were off. The comparison panels use the same 600 × 390 region starting at pixel (787, 300). The gradient and lettering on the header are separate from the comparison images.
+
+</details>
+
+## Settings
+
+| <kbd>F8</kbd>　Graphics settings | Auto setup　·　12 seconds |
+| :---: | :---: |
+| [![UpShift graphics menu](docs/1.21.1/settings-crop.png)](docs/1.21.1/settings.png) | [![First-run setup wizard](docs/1.21.1/wizard-crop.png)](docs/1.21.1/wizard.png) |
+
+Choose how close to native you want the image to look, your display refresh rate or 60 FPS, and whether to tune world settings. The camera moves while the game keeps running. <kbd>Esc</kbd> cancels the test.
+
+| 0–3 s | 3–6 s | 6–9 s | 9–12 s |
+| :--- | :--- | :--- | :--- |
+| Warm up shaders | Measure native FPS | Test a candidate | Verify the result or try another scale |
+
+The result shows FPS, mean frame time and the 95th percentile frame time (P95). P95 is the time within which 95% of sampled frames finished. Select **Apply and save** to keep the profile. Experimental frame generation is a manual setting and stays out of the test.
+
+<details>
+<summary>See the results screen on Fabric 1.21.1</summary>
+
+![Auto setup comparing native rendering and Native TAA at a 60 Hz target](docs/1.21.1/result.png)
+
+The wizard chose Native TAA because both trials met the 60 Hz target. This is one short run in a frozen world. It does not establish a performance advantage for Native TAA.
+
+</details>
+
+### Choose a mode
+
+| Goal | Start here | Available on |
+| --- | --- | --- |
+| Smooth edges at full resolution | **Native TAA**. On 26.2, set TAAU to 100%. | All builds |
+| Keep more FPS on a modest GPU | Try **FSR 1** or **NIS** at 67% and compare with native. | All builds |
+| Use previous frames to smooth a reduced-resolution image | **TAAU** | All builds |
+| Try a lighter spatial or temporal filter | **SGSR 1** or **SGSR 2** | 1.21.1, 26.4 and 26.4.1 |
+| Smooth edges before spatial upscaling | **SMAA 1x** or **T2x** | 1.21.1, 26.4 and 26.4.1 |
+| Add contrast to fine textures | **AMD CAS** after the upscale | 1.21.1, 26.4 and 26.4.1 |
+| Reconstruct detail in GPU-heavy scenes | **FSR 2.2.1** or **FSR 3.1.4** | 26.4 and 26.4.1 with Vulkan |
+
+<details>
+<summary><b>1.21.1</b> · OpenGL and Vivecraft</summary>
+
+Use **Fast** or **Fancy** graphics. Fabulous uses separate transparency targets, so UpShift leaves that mode alone. Open **F8 → Advanced** for filters, animation intervals, text caching and distant mob AI. The F8 and F9 shortcuts are fixed. The backport uses its own menu and FPS counter. Sodium settings and hardware sensor polling are absent.
+
+For VR, install Vivecraft 1.3.19 and the matching **UpShift VR Edition** JAR alongside the base mod. **F8 → VR settings** controls the refresh target, shared adaptive scale and temporal filtering. Each eye has its own history. Desktop interpolation, the overlay and the setup test stay out of headset rendering.
+
+Both loaders were tested with Vivecraft’s NullVR simulator. Physical headset latency and comfort still need hardware testing.
+
+Settings live in `config/upshift-1.21.1.json` and `config/upshift-vr-1.21.1.json`.
+
+</details>
+
+<details>
+<summary><b>26.4 and 26.4.1</b> · Vulkan and Sodium</summary>
+
+Select **Prefer Vulkan** for all modes. If Minecraft falls back to OpenGL, Native TAA remains available. Scaled upscalers and compute filters require Vulkan.
+
+The built-in menu saves changes to `config/upshift.json`. Rebind F8 and F9 in Controls. With Sodium installed, open **Video Settings → UpShift** to adjust presets, scaling, sharpening, frame generation and world optimizations.
+
+</details>
+
+### Experimental frame generation
+
+Desktop interpolation can insert one, two or three frames at 2×, 3× or 4×. UpShift captures the world before the hand and HUD, then preserves changed interface pixels. Moving entities can leave trails, and VSync may reduce the base frame rate. The game's FPS counter only counts rendered frames. No vendor frame-generation SDK is bundled.
+
+### Minecraft 26.4　·　Native 1080p vs FSR 3.1.4 at 67%
 
 [![Matching forest crops at 1:1, with native 1080p on the left and FSR 3.1.4 at 67% on the right](docs/1080p/detail.png)](docs/1080p/detail.png)
 
@@ -66,6 +144,10 @@ At normal viewing size, the two frames look much alike. Look at the gaps between
 > Both settings show **67%** in the menu. For these tests we set `customScale` to `0.67`, which gives **1286 × 724** at 1080p. The **Quality** preset uses exactly two thirds (66.7%), which gives **1280 × 720**.
 
 ## Benchmarks
+
+[Diagnosing low FPS in vanilla Minecraft](docs/vanilla-fps.md)
+
+These results apply to the **26.4 build with Sodium**. The 1.21.1 screenshots above are a separate image-quality test.
 
 **GeForce GTX 750 Ti · 1920 × 1080 · 10 chunks · No shader pack · Frame generation off**
 
@@ -107,26 +189,22 @@ FSR 3.1.4 is worth another look if your GPU spends most of its time drawing the 
 
 ## Build from source
 
-Use JDK 25 and run the command for your loader from the repository root.
+Run Gradle with JDK 25. Install JDK 21 as a second toolchain for Minecraft 1.21.1. Run these commands from the repository root in PowerShell.
 
 ```powershell
-.\fabric\gradlew.bat -p fabric build
-.\neoforge\gradlew.bat -p neoforge build
+# Pick fabric or neoforge and one of the versions in the table above.
+$project = "fabric/1.21.1"
+& "./$project/gradlew.bat" -p $project build --max-workers=1 --no-parallel
 ```
 
-| Loader | Build dependencies | Output |
-| --- | --- | --- |
-| Fabric | Fabric Loader 0.20.1, Fabric API 0.169.4+26.4 | `fabric/build/libs/upshift-1.9.1.jar` |
-| NeoForge | NeoForge 26.4.0.34-beta | `neoforge/build/libs/upshift-1.9.1.jar` |
+Find the base JAR in `<loader>/<version>/build/libs/`. Skip files ending in `-sources.jar`. The 1.21.1 build also produces the add-on in `upshift-vr-edition/build/libs/` under that project. Use `runClient -PwithVr` for Vivecraft development. On 26.2, build the base first and then run the same wrapper with `-p "$project/upshift-vr-edition" build`.
 
-Both builds target Sodium `0.9.4+mc26.4`. The two JARs have the same filename. Install only the one for your loader. The separate `upshift-vr-edition` projects still target Minecraft 26.2.
-
-Gradle compiles the GLSL compute shaders into SPIR-V. NIS reads its coefficient tables from the mod’s resources. TAAU uses depth, motion and subpixel projection jitter to align frames. See the [renderer and dependency map](PORT-26.4.md) for implementation details.
+The two 26.4 releases share Java sources and shaders. Their loader manifests and game dependencies are version-specific. On these versions Gradle compiles the GLSL compute shaders into SPIR-V. NIS reads its coefficient tables from the mod’s resources. TAAU uses depth, motion and subpixel projection jitter to align frames. See the [renderer and dependency map](PORT-26.4.md) for implementation details.
 
 <details>
 <summary>Publishing to CurseForge</summary>
 
-[Upshift](https://www.curseforge.com/minecraft/mc-mods/upshift) uses project ID `1759097`. [Upshift VR Edition](https://www.curseforge.com/minecraft/mc-mods/upshift-vr-edition) uses `1797892`. See [CurseForge project and file IDs](.curseforge_ids.md).
+[UpShift](https://www.curseforge.com/minecraft/mc-mods/upshift) uses project ID `1759097`. [UpShift VR Edition](https://www.curseforge.com/minecraft/mc-mods/upshift-vr-edition) uses `1797892`. See [CurseForge project and file IDs](.curseforge_ids.md).
 
 Set `CF_API_TOKEN` in your environment. From the repository root, run only the script for the build you intend to publish.
 
@@ -134,13 +212,13 @@ Set `CF_API_TOKEN` in your environment. From the repository root, run only the s
 $env:CF_API_TOKEN = "<token>"
 
 # Fabric
-.\fabric\scripts\publish.ps1
+.\fabric\26.4.1\scripts\publish.ps1
 
 # NeoForge
-.\neoforge\scripts\publish.ps1
+.\neoforge\26.4.1\scripts\publish.ps1
 
 # VR Edition for NeoForge (Minecraft 26.2)
-.\neoforge\upshift-vr-edition\scripts\publish.ps1
+.\neoforge\26.2\upshift-vr-edition\scripts\publish.ps1
 ```
 
 </details>
